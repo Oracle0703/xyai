@@ -1,5 +1,11 @@
 # 数据与领域基线
 
+## 用量中的响应模型与账号错误计数
+
+- 渠道在已有 `FeaturesConfig` 中设置 `expose_response_model`，默认关闭。用户用量列表按记录的渠道读取开关，依次取 `upstream_response_model`、`upstream_model`、`model` 得到最终值；只有与用户看到的请求模型不同时才返回 `response_model`。本地账号摘要继续只含 ID 和名称。该开关无需 SQL 迁移。
+- 账号今日统计和按日趋势读取 `ops_error_logs` 中 `error_owner = 'provider' AND NOT is_business_limited` 的记录。按请求归入最终账号，单次请求内的中途切换不会重复计数。查询入口见 `usage_log_repo_stats.go`。
+- 0.2.26 起两处计费口径变化：原生 Anthropic 流中断时，`message_start` 已上报的 output_tokens 计入用量与扣费（`gateway_upstream_response.go`、`gateway_anthropic_passthrough.go`）；Kimi `k3.1-pro` / `k3.1-pro-highspeed` 裸模型 ID 按内置参考价计费，此前为 $0（`model_prices_and_context_window.json`）。
+
 ## 计费分组展示与账号同步
 
 `GET /v1/sub2api/billing?include=group` 可返回分组展示名和描述，支持重复与逗号分隔的 include。账号以 `upstream_billing_group_sync_enabled` 显式启用自动同步，并同时启用计费探测；关闭探测时关闭自动同步。后台分别校验分组名和备注，名称上限 100 字节，缺失或无效字段保留本地值。账号设置与探测状态复用现有存储，本轮无 SQL migration 或 Ent schema 变更。

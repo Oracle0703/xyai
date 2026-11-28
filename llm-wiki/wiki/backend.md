@@ -1,5 +1,12 @@
 # 后端知识基线
 
+## Responses 回退与内容审核队列
+
+- `forwardResponsesViaRawChatCompletions` 先按映射后的模型校验请求。模型工具调用要求 Responses、当前账号仅支持 Chat 时，有账号仓储的网关在转换或写响应前返回请求级切换信号；直连调用返回 400。通过校验后继续使用本地 compatible 账号选项和 reasoning 缓存转换请求。
+- Codex 独立上下文增加 `terminal_info`，非空白文本由上游 normalizer 转为 user 消息；`openai_standalone_context.go` 继续处理未被上游接管的生产者。Antigravity 工具结果批次先于夹杂的文本和媒体输出。
+- Antigravity 的无版本 Codex 开场白 `You are Codex, a coding agent.` 由上游正则改写为 `You are an AI agent.`。上游正则不认的近似句（缺句号、更长的句子等）继续由本地 `client_identity.go` 通用规则改写为 `You are an AI agent, ...`，与 Cline、OpenCode 等客户端一致；`attribution_test.go` 和 `antigravity_gateway_compat_test.go` 中上游“原样透传”的期望已改为本地结果，上游同步时保留。
+- `NewContentModerationService` 按需分配异步审核队列，同时初始化本地 Prompt Risk 判定器的并发信号量。排查队列行为见 `content_moderation_queue_lazy_test.go`，风控结果分类见 security-and-reliability。
+
 ## 账号请求头与透传错误
 
 - `Account.ApplyHeaderOverrides(ctx, headers)` 接收出站上下文。网关推理使用请求身份，跨用户共享的模型列表和本地 GPT 降智后台探测使用 `withoutHeaderOverrideRequestScope`。静态自定义头仍生效。

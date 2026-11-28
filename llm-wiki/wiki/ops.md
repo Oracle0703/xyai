@@ -1,5 +1,10 @@
 # 运维, 配置与验证基线
 
+## Antigravity 思考摘要与 OpenAI 传输冷却
+
+- `gateway.antigravity_gemini_omit_include_thoughts` 默认 `false`，也可由 `GATEWAY_ANTIGRAVITY_GEMINI_OMIT_INCLUDE_THOUGHTS` 设置。启用时，Antigravity 的 Gemini Chat Completions / Responses 流省略显式摘要请求，由上游决定是否输出；无数据的思考阶段仍受流空闲超时约束。
+- OpenAI 连接不可达的账号冷却为 30 秒，代理凭据被拒绝为 10 分钟。已有的禁用传输冷却开关覆盖两类。OpenCode 出站 User-Agent 的默认版本为 `1.19.6`，可用 `OPENCODE_USER_AGENT_VERSION` 覆盖。
+
 ## 0.2.25 验证入口
 
 Go 工具链为 1.27.4，`github.com/gorilla/websocket` 使用上游固定的 `v1.5.4-0.20240701034025-d67f41855da4`。Go 三套构建标签、独立 PostgreSQL/Redis、前端与发布工具的验证见[本轮审核](../../docs/upstream-sync/2026-11-24-v0.2.25/review.md)。

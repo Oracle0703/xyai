@@ -84,6 +84,15 @@ func TestBuildContentModerationLogWhere_PassExcludesObserve(t *testing.T) {
 	require.Contains(t, sql, "l.flagged = FALSE AND l.error = '' AND l.action <> 'prompt_risk_observe'")
 }
 
+func TestBuildContentModerationLogWhere_ErrorExcludesImageSafetyEvidence(t *testing.T) {
+	where, args := buildContentModerationLogWhere(service.ContentModerationLogFilter{Result: "error"})
+
+	require.Empty(t, args)
+	sql := strings.Join(where, " AND ")
+	require.Contains(t, sql, "l.error <> ''")
+	require.Contains(t, sql, "l.action <> '"+service.ContentModerationActionImageSafety+"'")
+}
+
 func TestContentModerationRepositoryCountFlaggedByUserSince_ExcludesHashBlock(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)

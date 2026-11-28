@@ -1,5 +1,10 @@
 # 前端知识基线
 
+## 账号弹窗的代理计数与权限
+
+- `AccountsView.vue` 为完整管理员通过 `getAllWithCount()` 读取代理及绑定账号数。打开创建、编辑、批量编辑弹窗以及创建成功时刷新。异步结果以已成功应用的请求序号判定，新请求失败时仍可采用较早的成功结果。
+- 受限账号操作员通过 `accounts.getFormOptions()` 获取精简分组和代理。创建弹窗及其成功回调共用带权限检查的刷新入口。回归见 `AccountsView.accountsOperator.spec.ts`。
+
 ## 同步上游分组
 
 管理员可在创建、编辑表单预览上游分组名和备注，列表行同步仅写入有变化的非空字段。创建表单保留本地 OpenAI-compatible 供应商预设。受限账号操作员的创建表单和列表隐藏同步入口。覆盖见 `CreateAccountModal.spec.ts`、`EditAccountModal.spec.ts`、`AccountsView.lite.spec.ts` 与 `AccountsView.accountsOperator.spec.ts`。

@@ -44,7 +44,7 @@ vi.mock('@/api/admin', () => ({
       getFormOptions,
       setSchedulable
     },
-    proxies: { getAll: getAllProxies },
+    proxies: { getAllWithCount: getAllProxies },
     groups: { getAll: getAllGroups }
   }
 }))
@@ -166,6 +166,12 @@ describe('admin AccountsView — restricted account operator', () => {
     await flushPromises()
 
     expect(getFormOptions).toHaveBeenCalledTimes(1)
+    wrapper.getComponent(AccountTableActions).vm.$emit('create')
+    await flushPromises()
+    const modal = wrapper.getComponent({ name: 'CreateAccountModal' })
+    expect(modal.props('show')).toBe(true)
+    modal.vm.$emit('created')
+    await flushPromises()
     expect(getAllProxies).not.toHaveBeenCalled()
     expect(getAllGroups).not.toHaveBeenCalled()
     expect(getUpstreamBillingProbeSettings).not.toHaveBeenCalled()

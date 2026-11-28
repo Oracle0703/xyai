@@ -1,6 +1,10 @@
 # Sub2API llm-wiki 基线
 
-## 上游同步 0.2.25（提交前审核）
+## 上游同步 0.2.26（提交前审核）
+
+Responses 工具请求的账号切换、风控队列和用量中显示的响应模型见 backend、security-and-reliability 与 data-and-domain。代理下拉框的角色边界见 frontend，Antigravity 流式摘要开关见 ops。[本轮审核](../../docs/upstream-sync/2026-11-28-v0.2.26/review.md)
+
+## 上游同步 0.2.25（已合入本地 main）
 
 账号分组同步、请求头身份变量和 OpenAI 结构化错误透传的运行约束见 backend、frontend、data-and-domain 与 security-and-reliability。基线、冲突裁决及验证见[本轮审核](../../docs/upstream-sync/2026-11-24-v0.2.25/review.md)。
 

@@ -2410,3 +2410,14 @@ git log --oneline d515c3045ce8..eb2b8632ded6
 | 文本冲突 | `frontend/src/components/account/CreateAccountModal.vue` 与 `frontend/src/components/account/__tests__/EditAccountModal.spec.ts` |
 | 处理 | 合入上游分组同步状态与 mock，保留本地兼容预设、时区和风险检查。GPT 降智后台探测适配新请求头签名，列表与创建表单沿用账号操作员权限 |
 | 验证 | Go 默认及集成全量、独立 PG/Redis 套件、Go lint、前后端构建和健康检查通过。Go unit 的时序失败在两父复现，Vitest 的样式失败在指定上游复现。Windows 平台限制和逐项结果见[本轮审核](2026-11-24-v0.2.25/review.md) |
+
+## 2026-11-28 · 0.2.26
+
+| 项目 | 记录 |
+| --- | --- |
+| 工作分支与第一父 | `feature/hy/10242_merge_sub2api_226`，本地 `main@3a5c9453a0d97d67645209c8ce76acc405cda962` |
+| 上游分支与提交 | `Wei-Shaw/sub2api main@f53641e53c8da5efd959595c1eac696bdc0a3a57` |
+| 合并提交 | 提交前待审核，保留 MERGE_HEAD |
+| 冲突 | 后端 config.go、content_moderation_repo_test.go、content_moderation.go、openai_gateway_responses_chat_fallback.go，前端 AccountsView.vue、RiskControlView.vue；完整路径见本轮审核 |
+| 处理 | 保留大请求默认值、Prompt Risk 和受限角色边界。采用上游队列、工具请求账号切换、代理计数与图片安全命中展示 |
+| 验证 | Go 三套全量、隔离 PG/Redis 和安全审计、前端 3837 项、增量/全量 Go lint、构建与回环健康检查通过。Windows 平台的两项原生权限验证和已有 tidy 差异见[本轮审核](2026-11-28-v0.2.26/review.md) |

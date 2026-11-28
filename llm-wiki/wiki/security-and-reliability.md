@@ -1,5 +1,12 @@
 # 安全与可靠性基线
 
+## 风控结果与账号调度
+
+- 上游图片安全拒绝由 `IsOpenAIImagesSafetyRefusal` 分类，符合条件时记录为 `image_safety`。提示词摘要与上游错误详情和其他风控日志一样经 `redactContentModerationSecrets`，是否脱敏由 `contentModerationRedactSecrets` 决定（本部署关闭，见 `content_moderation_redact.go`）；上游测试的脱敏断言已按开关分支。后台将图片安全拒绝展示为命中，查询审核错误时排除该动作。本地 Prompt Risk 的观察、阻断仍分桶，观察记录排除于放行统计之外。
+- Antigravity 收到 `QUOTA_EXHAUSTED` 429 时立即冷却该账号并切换，不在同号退避重试；全池耗尽时客户端收到 503/502，原 429 响应体透传规则对该场景不再生效（`antigravity_gateway_retry.go`）。
+- Chat→Responses 流因 length 截断时以 `response.incomplete` 收尾，不再发 `response.completed`（`apicompat/chatcompletions_responses_bridge.go`）。
+- sticky 绑定在长请求结束时按原绑定值有条件写回，避免覆盖并发完成的重新绑定。管理员账号弹窗与受限操作员的目录权限分别见 frontend；用户用量按渠道授权展示最终响应模型，渠道映射链仍只在管理面可见。
+
 ## 请求头身份与账号操作权限
 
 - API Key 账号可在请求头覆写模板使用 `{{user_id}}`、`{{api_key_id}}`、`{{group_id}}`、`{{request_id}}`。身份由 API Key 鉴权中间件建立，缺值时移除整条头。WebSocket 握手省略请求级 ID，连接池区分实际发送的身份。
