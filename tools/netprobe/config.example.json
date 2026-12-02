@@ -1,0 +1,52 @@
+{
+  "public_interface": "eth0",
+  "public_combined_mbps": 2000,
+  "interfaces": [
+    "eth0",
+    "eth1",
+    "looped-network"
+  ],
+  "upstream_domains": [
+    "chatgpt.com",
+    "api.openai.com"
+  ],
+  "schedule": {
+    "work_seconds": 5,
+    "off_seconds": 30,
+    "weekdays": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "start": 9,
+    "end": 19
+  },
+  "probes": {
+    "tls": true,
+    "upstream_hosts": [
+      "chatgpt.com",
+      "api.openai.com"
+    ],
+    "tunnel_interface": "looped-network",
+    "next_hop": null,
+    "icmp": true,
+    "pmtu": true,
+    "irtt": {
+      "enabled": false,
+      "mode": "disabled"
+    }
+  },
+  "evidence": {
+    "capture_mode": "ring",
+    "retention_days": 3,
+    "max_evidence_gib": 20,
+    "min_free_gib": 10,
+    "client_interface": "eth0",
+    "tunnel_interface": "looped-network",
+    "tunnel_peer": null,
+    "upstream_local_addresses": [],
+    "mtr_allowlist": []
+  }
+}

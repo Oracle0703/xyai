@@ -226,6 +226,13 @@ Go 工具链为 1.27.4，`github.com/gorilla/websocket` 使用上游固定的 `v
 - Windows 按系统 UserProfile 定位 `.claude/settings.json`，macOS 使用系统 Foundation 写入该 JSON 及 Zsh/Bash 启动文件；尊重 `CLAUDE_CONFIG_DIR`、macOS `ZDOTDIR`，不写死用户名/盘符。JSON 递归合并保留无关配置，坏 JSON/字段结构/不完整 shell 标记拒绝覆盖，写入前备份；macOS 配置块可重复更新。
 - 固定网关 `http://118.25.112.30:52997`，包含用户指定的 `bypassPermissions` 等模板值。测试入口 `node tools/claude-setup/test-setup.cjs`，只写临时目录；macOS 文件桥接替身不等于实机验收。
 
+## 118 链路探针（118 与内网探针已启用）
+
+- 唯一文档 `docs/features/link-probe-118-design-cn.md`：按“客户端 ⇄ 118、118 ⇄ 上游”四个方向和丢包、拥塞、饱和等机理定位变慢；阶段 1 由 `tools/netprobe/` 的独立 systemd 服务采集，不改 sub2api、不重启现有服务；网关请求级埋点属阶段 2，未批准。
+- 已核实拓扑：客户端直连 sub2api 的 52997（明文 HTTP，无反向代理，`eth0`）；上游 443 经隧道接口 `looped-network`（外层 `eth1`）直连，无应用层代理；隧道对端与公司出口归网络部。抓 52997 的包只能截取包头（54 字节），否则会写入请求正文。
+- 运行状态见 `/var/lib/xyai-netprobe/data/summary.json`；代码校验清单与基线见 `/opt/xyai-netprobe/`。公网按 eth0 收发合计 2000 Mbps 计算，隧道与公司出口容量未知。2026-12-02 修复包已部署，118 包 `ab376254b7f6`，两端 SHA-256 清单通过；原始指标按 3 天滚动，事件证据上限 20 GiB，工作时段仅保存包头；内网机主动发起 irtt（方式 B），以单一来源访问 118 独立 HMAC 应答端。UDP 分方向与 /health 结果在内网机，118 侧的实时事件来自本机观测，后续用 peer_report.py 并排核对。旧版 ss 不提供 `rcv_ooopack` 时，`c2s` / `u2s` 没有乱序或同窗 UDP 证据就保持方向未知，eth0 共享利用率单独记为 shared 观察。单向接收乱序指标须保留缺失值。
+- 2026-11-25 一次性采集的结论与缺口见该文档 §2；原始采集器和报告在仓库外 `E:\tmp\xyai-network-workday-20261125\`。
+
 ## 本地启动
 
 Windows 本地脚本:

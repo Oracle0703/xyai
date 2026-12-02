@@ -57,6 +57,7 @@
 | `user-concurrency-presets-design-cn.md` | 用户并发预设 |
 | `large-chat-tool-output-compaction-design-cn.md` | 大 Chat 请求历史 tool 输出压缩 |
 | `shared-compute-pool-design-cn.md` | 共享算力池普通用户保障（建议方案，未上线） |
+| `link-probe-118-design-cn.md` | 118 双向链路探针：按段、方向和机理定位变慢（118 与内网机已启用，双向 UDP 已验收） |
 | `technical-debt-board-cn.md` | 技术债看板（含 golangci-lint 基线、未合并分支清理等遗留项） |
 
 ### upstream-sync/

@@ -1,0 +1,26 @@
+[Unit]
+Description=Client-side health and loss observations for xyai
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=xyai-netprobe-client
+Group=xyai-netprobe-client
+StateDirectory=xyai-netprobe-client
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/python3 -B /opt/xyai-netprobe-client/probes.py --client-config /etc/xyai-netprobe-client/config.json
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+LimitCORE=0
+Nice=10
+CPUQuota=25%
+MemoryMax=128M
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,16 @@
+{
+  "data_dir": "/var/lib/xyai-netprobe-client",
+  "retention_days": 3,
+  "probes": {
+    "health_address": null,
+    "irtt": {
+      "enabled": false,
+      "mode": "A",
+      "bind": null,
+      "peer": null,
+      "port": 2112,
+      "private_binary": "/opt/xyai-netprobe-client/irtt-private",
+      "key_file": "/etc/xyai-netprobe-client/irtt.key"
+    }
+  }
+}

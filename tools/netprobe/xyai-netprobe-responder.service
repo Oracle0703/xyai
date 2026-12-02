@@ -1,0 +1,28 @@
+[Unit]
+Description=Source-restricted xyai irtt UDP responder
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+UMask=0077
+# Only firewall lifecycle commands receive the host privileges required by iptables.
+ExecStartPre=+/usr/bin/python3 -B /opt/xyai-netprobe/responder.py arm
+ExecStart=/usr/bin/python3 -B /opt/xyai-netprobe/responder.py serve
+ExecStopPost=+/usr/bin/python3 -B /opt/xyai-netprobe/responder.py disarm
+CapabilityBoundingSet=
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+LimitCORE=0
+StandardOutput=null
+StandardError=journal
+CPUQuota=15%
+MemoryMax=64M
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

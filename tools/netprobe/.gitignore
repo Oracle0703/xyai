@@ -1,0 +1,4 @@
+!tests/
+!tests/*.py
+__pycache__/
+irtt-private/irtt-private-linux-amd64

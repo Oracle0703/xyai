@@ -1,0 +1,23 @@
+[Unit]
+Description=118 network observation
+After=network-online.target
+[Service]
+Type=simple
+User=root
+UMask=0077
+Nice=10
+CPUAccounting=yes
+MemoryAccounting=yes
+CPUQuota=100%
+MemoryMax=512M
+ExecStart=/usr/bin/python3 -B /opt/xyai-netprobe/main.py
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=40
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/xyai-netprobe
+NoNewPrivileges=true
+[Install]
+WantedBy=multi-user.target
