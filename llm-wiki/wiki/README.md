@@ -1,6 +1,10 @@
 # Sub2API llm-wiki 基线
 
-## 上游同步 0.2.26（提交前审核）
+## 上游同步 0.2.27（提交前审核）
+
+内容审核排除账户与 Prompt Risk 的入口顺序、Codex 独立上下文、`Retry-After` 下发规则见 security-and-reliability 与 backend，`gateway.retry_after_max_seconds` 见 ops。[本轮审核](../../docs/upstream-sync/2026-12-03-v0.2.27/review.md)
+
+## 上游同步 0.2.26（已随 `2dca63e95` 合入本地 main）
 
 Responses 工具请求的账号切换、风控队列和用量中显示的响应模型见 backend、security-and-reliability 与 data-and-domain。代理下拉框的角色边界见 frontend，Antigravity 流式摘要开关见 ops。[本轮审核](../../docs/upstream-sync/2026-11-28-v0.2.26/review.md)
 
@@ -17,7 +21,7 @@ Responses 工具请求的账号切换、风控队列和用量中显示的响应�
 ## 0.2.22 同步（已合入本地 main）
 
 - 2026-11-17 从本地 `main@be6d173ef` 创建 `feature/hy/10235_merge_sub2api_222`，`--no-commit` 固定合入 `Wei-Shaw/sub2api main@15871f904056f548dd874a1d069ffc6cdf777b78`（0.2.22），已由合并提交 `d8dab5fad236a73a22f9701094931c85f7d08ca0` 纳入本地 main。范围、冲突裁决与验证唯一入口：`docs/upstream-sync/2026-11-17-v0.2.22/review.md`。保留本地独有功能，功能重叠采用上游，仅解决冲突，不修上游 bug。
-- 本地 cherry-pick 过的上游 PR：#8759 上游已合入，结果与上游一致；#8680 上游关闭未合入、改合 #8769，两者只部分重叠：上游识别的 Codex 独立上下文采用上游“改写为 user message”，上游未覆盖的 7 个生产者保留 #8680 的原样转发（`handler/openai_standalone_context.go`，见 backend/security）；#8829、#8793 仍未合并，本地 Antigravity Dual-use 句删除与客户端身份改写保留。
+- 本地 cherry-pick 过的上游 PR：#8759 上游已合入，结果与上游一致；#8680 上游关闭未合入、改合 #8769，两者只部分重叠：上游识别的 Codex 独立上下文采用上游“改写为 user message”，上游未覆盖的生产者保留 #8680 的原样转发（`handler/openai_standalone_context.go`，0.2.22 时 7 个；`agent/browser_tabs` 于 0.2.27 交给上游，现行清单见 backend/security）；#8829、#8793 仍未合并，本地 Antigravity Dual-use 句删除与客户端身份改写保留。
 - 现行合同：分组强制 Ultrafast、passthrough 按模型筛选、工具 schema Python `re` 规则见 backend；分组日汇总非阻塞重建、保留下界与本地组织日汇总分区标脏见 security/data；Go 1.27.4、两个 251 迁移与 `concurrency.ping_interval=0` 见 ops。
 
 ## 0.2.21 同步（已合入 main）

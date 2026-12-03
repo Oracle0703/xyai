@@ -2,6 +2,11 @@
 
 ## 风控结果与账号调度
 
+- 内容审核排除账户（`content_moderation_config.excluded_account_ids`，上限 2000）：配置后且请求在内容审核范围内（启用、`mode≠off`、分组与模型命中，`ShouldDeferForAccountExclusion`）时，入口不在选号前执行内容审核，推迟到选号后由 `handler/content_moderation_account_gate.go#rejectSelectedAccountIfModerated` 执行。选中排除账户直接放行；切换到普通账户时补做，普通账户的结果在同一请求内复用。拦截发生在选号之后：选号取得的账号槽位由闸门释放，已计入的 RPM 与预占额度不回滚（上游发布说明）。WS 后续轮带绑定账户直接进 `Check`，故障切换重放由 `resetWSRetryAccountModeration` 重建待审上下文。独立 Prompt Audit（`securityaudit` 引擎）不受排除账户影响，仍在入口执行。
+- 本地 Prompt Risk 跟随同一入口，排除账户同时豁免 Prompt Risk（本轮合并裁决）：`ContentModerationService.Check` 中排除账户判断先于 `evaluatePromptRiskStage`，HTTP 与 WS 后续轮一致。内容审核范围之外的请求不推迟，Prompt Risk 仍在选号前执行、不识别排除账户。给共享 OAuth 账号配排除等于关掉它的 Prompt Risk 保护。合同与依据见 `docs/features/codex-prompt-risk-filter-design-cn.md` §5.1、§11，回归入口 `handler/prompt_risk_excluded_account_test.go`、`service/content_moderation_merge_contract_test.go`。
+- 新增网关入口若调用 `checkSecurityAudit`，必须在选号后调用账户闸门（service 内部选号的入口用 `service.WithAccountModerationHook`，如批量生图与 Live）；缺少闸门时被推迟的审核不会执行。当前调用点全部是上游文件，本地无独立入口。
+- `GET /api/v1/admin/risk-control/accounts/search`（排除账户候选搜索）未加入 `admin_permission.go` 白名单，子管理员默认拒绝。
+- 账号耗尽与 failover 后下发的 `Retry-After` 由上游 `service.SetUpstreamRateLimitRetryAfter` 重新生成：仅上游明确 429 且不是 capacity shed 时下发，向上取整为整数秒并以 `gateway.retry_after_max_seconds`（默认 300）封顶；5xx 不下发，原始头不转发（本地 `copyFailoverRetryAfter` 已由它取代）。无可用账号时的 `Retry-After` 来自调度器的最早恢复时间，同样封顶。passthrough 错误信封（`writeOpenAIPassthroughErrorHeaders`）仍用本地 `isSafeRetryAfterAt`。
 - 上游图片安全拒绝由 `IsOpenAIImagesSafetyRefusal` 分类，符合条件时记录为 `image_safety`。提示词摘要与上游错误详情和其他风控日志一样经 `redactContentModerationSecrets`，是否脱敏由 `contentModerationRedactSecrets` 决定（本部署关闭，见 `content_moderation_redact.go`）；上游测试的脱敏断言已按开关分支。后台将图片安全拒绝展示为命中，查询审核错误时排除该动作。本地 Prompt Risk 的观察、阻断仍分桶，观察记录排除于放行统计之外。
 - Antigravity 收到 `QUOTA_EXHAUSTED` 429 时立即冷却该账号并切换，不在同号退避重试；全池耗尽时客户端收到 503/502，原 429 响应体透传规则对该场景不再生效（`antigravity_gateway_retry.go`）。
 - Chat→Responses 流因 length 截断时以 `response.incomplete` 收尾，不再发 `response.completed`（`apicompat/chatcompletions_responses_bridge.go`）。
@@ -85,7 +90,7 @@
 ## 0.2.10 风控与网关边界
 
 - 上游 `cyber_policy_user_allowlist` 保存平台用户 ID；上游内容审计和 cyber session 对命中用户保留日志但不执行本地惩罚，不能突破上游拒绝。`cyber_log_only` / `risk_control_log_only` 日志不计入后续自动封禁。
-- 本地 Prompt Risk / LLM judge 仍是独立前置阶段，先于上游内容审计白名单处理；其原有 allowlist/判断合同保留，不能将新白名单解释为绕过本地全部风控。独立 Prompt Audit coordinator、请求拦截和权限链也未被替换。
+- 本地 Prompt Risk / LLM judge 仍是独立前置阶段，先于上游内容审计用户白名单（`cyber_policy_user_allowlist`）处理；其原有 `exemptions`/判断合同保留，不能将用户白名单解释为绕过本地全部风控。唯一的账户级例外是内容审核排除账户（见“风控结果与账号调度”）。独立 Prompt Audit coordinator、请求拦截和权限链也未被替换。
 - 内容审计运行态同时保留 `allowlistedUsers` 与本地 `promptRiskConfig`/hash；本地热更新风险总开关或 Prompt Risk 配置时不得丢失白名单快照。违规 SQL 同时排除本地 `prompt_risk_%` 和上游 log-only 模式。
 - Composite WS 仍先检查客户端模型白名单，再解析路由/映射，保留本地安全审计注入；重叠调度归属与协议处理采用固定上游实现。
 
@@ -153,7 +158,7 @@
 - reasoning effort 策略只使用已解析为 OpenAI 的分组上下文，模型范围匹配不做模糊 contains；超限 `deny` 是本地准入拒绝，HTTP/Anthropic 兼容出口返回 403 并标记 `local_policy_denied`，WS 终止当前 turn。默认 `downgrade` 保持存量行为，未识别或缺省 effort 不应因此被拒绝。
 - OpenAI API Key Chat 兼容路径自动派生的 prompt-cache identity 会混入 API Key ID，使不同租户使用相同 model/system/first-user 前缀时也不共享上游 session。自动派生仅针对 GPT-5/Codex 族的 Chat 形状；Responses 形状不派生，并且不得在 Agent Identity recovery 重试中二次 hash 同一 identity。
 - Anthropic body 中的 `fallbacks`、`fallback_credit_token` 与 `context_management` 必须按最终出站 `anthropic-beta` 能力对称保留，缺少对应 token 就在签名前删除，不依赖模型名或客户端类型猜测。Bedrock Claude Code 兼容链也使用等价过滤，不可让 body 字段与 beta header 失配。
-- HTTP Responses 的 Codex 独立上下文（`agent` namespace 的 page snapshot、`browser_info`、`goal_objective`、`untrusted_context`、`ide_context`、`proposed_plan`、`untrusted_content`）只有名称精确匹配、无 `call_id`（或空串）且 output 形态合法时，才改写为 `<external_*>` 包裹的 user 文本；automation/delegation helper 则将合法 output 直接作为 user 正文（上游 #8769，0.2.22 起）。上游不识别的 `agent/browser_tabs`、3 个 `guardian/guardian_*`、`cloud_threads/send_message` 沿用本地 #8680 规则：名称与 namespace 精确匹配、不带 `call_id` 键且 output 形态合法时，只从 call/result 校验副本剔除并原样转发；它们与 automation/delegation bootstrap 并存时上游 normalizer 放弃改写，整条请求同样放行并原样转发。本地白名单项只要带 `call_id` 键（含空串、null、格式错误）就不豁免；未知名称、白名单项旁边的真实孤立工具结果仍走通用 call-id/item-reference 校验，不按通配符放行动态名称。Responses WS active turn 在终态事件前收到 close/EOF 必须按失败收敛，避免把不完整响应记为成功。
+- HTTP Responses 的 Codex 独立上下文：`agent` namespace 下不带 `call_id`（或空串）、output 为字符串的 `function_call_output` 一律由上游改写为 user 文本（0.2.27 起不再枚举名称）。已知名称（page snapshot、`browser_info`、`browser_tabs`、`terminal_info`、`goal_objective`、`untrusted_context`、`ide_context`、`proposed_plan`、`untrusted_content`）保留各自的 `<external_NAME>` 标签和形态检查，其他名称包成 `<external_NAME>`，名称不符合 `[A-Za-z0-9_]{1,128}` 时用 `<external_agent_context>`；automation/delegation helper 将合法 output 直接作为 user 正文。上游不识别的其他 namespace 生产者（3 个 `guardian/guardian_*`、`cloud_threads/send_message`）沿用本地 #8680 规则：名称与 namespace 精确匹配、不带 `call_id` 键且 output 形态合法时，只从 call/result 校验副本剔除并原样转发；它们与 automation/delegation bootstrap 并存时上游 normalizer 放弃改写，整条请求同样放行并原样转发。本地白名单项只要带 `call_id` 键（含空串、null、格式错误）就不豁免；非 `agent` namespace 的未知名称、带 `call_id` 的孤立工具结果仍走通用 call-id/item-reference 校验。Responses WS active turn 在终态事件前收到 close/EOF 必须按失败收敛，避免把不完整响应记为成功。
 
 ## 0.2.1 合并增量
 
@@ -186,7 +191,7 @@
 
 ## 0.1.176 合并增量
 
-- OpenAI pool mode 的可重试 401/403/5xx 先在同账号内按次数指数退避，达到 `pool_mode_retry_count` 后才切号；上游 `Retry-After` 只允许 1-604800 秒或未来 7 天内的 HTTP date，原始值含 CR/LF、超过 128 字符或超界时不转发。
+- OpenAI pool mode 的可重试 401/403/5xx 先在同账号内按次数指数退避，达到 `pool_mode_retry_count` 后才切号；passthrough 错误信封转发上游 `Retry-After` 时只允许 1-604800 秒或未来 7 天内的 HTTP date，原始值含 CR/LF、超过 128 字符或超界时不转发；账号耗尽后的 `Retry-After` 规则见“风控结果与账号调度”。
 - OpenAI WS 同一 turn 的安全审计以 `stage + turn + body SHA-256` 去重，只缓存 allow 决策；unavailable/flag/block 不缓存，下一 turn 必须重新审计。安全审计 request 仍必须保留本地 `X-Sub2API-Prompt-Risk-Judge` 回环标记。
 - OpenAI OAuth 账号的 `codex_fingerprint_mode` 可将设备/会话/完整身份信号收敛为账号级 HMAC 稳定值，减少共享账号暴露的设备数；默认 off 原样透传。派生值不得写入日志/wiki，模式变更必须使旧 WS/session identity 自然失效。
 - 响应模型计费把上游自报模型视为不可信输入：冲突声明、不可确定识别价格、媒体/搜索请求、价格更高、将非零基线归零或绕过渠道明示定价时一律回落原计费模型。
@@ -529,7 +534,7 @@ Codex `additional_tools` input item 与顶层 `tools` 具有相同信任级别, 
 - OpenAI endpoint capability 会按账号能力限制 chat completions / embeddings 等入口; 本地 feature gate 拒绝要标记 ops business-limited, 避免污染上游 SLA。
 - 模型不可用诊断会在 no-account 错误路径返回 404 `model_not_found`, 仅当配置池里没有任何账号支持请求模型时触发; 查询失败或无法判断时保守回到 503, 避免把瞬时故障误判为模型不存在。
 - OpenAI `response.failed` 及上游错误事件透传前必须使用现有 sanitize 逻辑剥离冗长/敏感细节, 并套用 error passthrough/failover 规则, 不能硬编码 502; 避免把 verbose upstream body 直接暴露给用户或前端错误视图。HTTP 200 SSE 内的失败也要记录 ops error context。
-- OpenAI failover error 可在服务内部保留上游 response headers, 供账号耗尽后的 handler 恢复退避提示; 客户端只允许收到通过统一 allowlist 校验的 `Retry-After`。数字必须为 1-604800 秒, HTTP 日期必须处于未来 7 天内, 且 header 不得含 CR/LF 或超过 128 字符; Authorization、Cookie、proxy、upstream detail 等其他 header 不得随 failover 恢复。
+- OpenAI failover error 可在服务内部保留上游 response headers, 供账号耗尽后的 handler 恢复退避提示; 客户端只会收到由 `SetUpstreamRateLimitRetryAfter` 重新生成的整数秒 `Retry-After`（仅上游 429，封顶 `gateway.retry_after_max_seconds`），原始头不转发; Authorization、Cookie、proxy、upstream detail 等其他 header 不得随 failover 恢复。
 - Grok quota readiness 与 auto-pause 依赖 xAI rate-limit/entitlement headers; 未观察到 headers 时前端显示 unknown, 不应把 unknown 当作 exhausted。Grok quota 主动 probe 会写账号 `extra` 快照, reset 当前显式不支持。
 - Grok prompt cache identity 只能从显式 conversation/prompt cache 线索或稳定消息前缀派生并与 API Key/模型边界组合; raw Chat 上游不能收到 Responses-only `prompt_cache_key`。纯客户端工具的 mixed native-tool 缓存路由只对已确认 Free OAuth 默认开启, 账号布尔开关与请求头可显式退出；paid/API Key/unknown 或非法配置 fail-closed, 因为注入 native search tools 可能改变自动工具选择。健康 quota headers 可以解除此前的 exhausted/rate-limit snapshot, 避免账号永久被误停用。
 - Grok media 路由复用 OpenAI-compatible API key auth 与 group gate, videos 仅 Grok platform 可用; 非 Grok 请求必须本地 404 并标记 business-limited, 不应落到上游错误或污染 SLA。`grok-imagine` 别名归一和 multipart image edit 上传转换属于上游 payload sanitize 的一部分。

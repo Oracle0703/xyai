@@ -806,13 +806,9 @@ func validOpenAIPassthroughRetryAfter(raw string, now time.Time) bool {
 
 const maxSafeRetryAfter = 7 * 24 * time.Hour
 
-// IsSafeRetryAfter accepts bounded delay-seconds and future HTTP dates for
+// isSafeRetryAfterAt accepts bounded delay-seconds and future HTTP dates for
 // downstream retry hints. It rejects untrusted header content and excessive
 // backoff values that could stall clients indefinitely.
-func IsSafeRetryAfter(raw string) bool {
-	return isSafeRetryAfterAt(raw, time.Now())
-}
-
 func isSafeRetryAfterAt(raw string, now time.Time) bool {
 	if raw == "" || len(raw) > 128 || strings.ContainsAny(raw, "\r\n") {
 		return false

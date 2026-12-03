@@ -75,21 +75,15 @@ This block is automatically supplied ambient UI state, not part of the user's re
 </in-app-browser-context>
 `
 
-func TestCodexBrowserTabsEnvelope(t *testing.T) {
-	for _, output := range []string{browserTabsContext, strings.ReplaceAll(browserTabsContext, "\n", "\r\n"), strings.ReplaceAll(browserTabsContext, "file:///D:/project/report.html", "https://example.com/?q=one&view=two")} {
-		body := pageContextRequest(t, pageContextItem("browser_tabs", output))
-		require.Empty(t, gjson.GetBytes(codexStandaloneContextValidationBody(body), "input").Array())
-		require.Equal(t, output, gjson.GetBytes(body, "input.0.output").String())
-	}
-	for _, output := range []string{
-		"ordinary tool output", "<in-app-browser-context source=\"ambient-ui-state\"></in-app-browser-context>",
-		strings.Replace(browserTabsContext, `source="ambient-ui-state"`, `source="user"`, 1),
-		strings.Replace(browserTabsContext, "</in-app-browser-context>", "", 1),
-		browserTabsContext + "trailing content",
-		strings.Replace(browserTabsContext, "# In app browser:", "# Other:", 1),
-	} {
+// browser_tabs 自 0.2.27 起由上游 normalizer 接管（agent namespace 不再枚举名称）：
+// 本地校验副本不再剔除它，真实入口顺序下改写为 user message 并保留原文。
+func TestCodexBrowserTabsHandledByUpstreamNormalizer(t *testing.T) {
+	for _, output := range []string{browserTabsContext, strings.ReplaceAll(browserTabsContext, "\n", "\r\n"), "ordinary tool output"} {
 		body := pageContextRequest(t, pageContextItem("browser_tabs", output))
 		require.Equal(t, body, codexStandaloneContextValidationBody(body))
+		normalized := responsesEntryNormalize(body)
+		require.Equal(t, "user", gjson.GetBytes(normalized, "input.0.role").String())
+		require.Equal(t, "<external_browser_tabs>"+output+"</external_browser_tabs>", gjson.GetBytes(normalized, "input.0.content.0.text").String())
 	}
 }
 
@@ -107,8 +101,8 @@ func responsesEntryNormalize(body []byte) []byte {
 	return body
 }
 
-// 上游 #8769 覆盖的生产者由上游改写为 user message；其余本地原已支持的生产者
-// 不被改写，但必须通过校验并原样转发，而不是整条请求 400。
+// 上游覆盖的生产者（agent namespace 全部名称、automation/delegation bootstrap）由上游改写为
+// user message；其余本地原已支持的生产者不被改写，但必须通过校验并原样转发，而不是整条请求 400。
 func TestCodexStandaloneContextResponsesEntry(t *testing.T) {
 	standalone := func(namespace, name, output string) map[string]any {
 		return map[string]any{"type": "function_call_output", "namespace": namespace, "name": name, "output": output}
@@ -126,7 +120,7 @@ func TestCodexStandaloneContextResponsesEntry(t *testing.T) {
 		namespace, name, output string
 		rewritten               bool
 	}{
-		{"agent", "browser_tabs", browserTabsContext, false},
+		{"agent", "browser_tabs", browserTabsContext, true},
 		{"agent", "proposed_plan", "# Approved plan\n1. Implement the change", true},
 		{"agent", "untrusted_content", "External context", true},
 		{"guardian", "guardian_housekeeper_input", `{"sources":[]}`, false},
@@ -153,21 +147,40 @@ func TestCodexStandaloneContextResponsesEntry(t *testing.T) {
 
 	// 上游 bootstrap normalizer 遇到它不识别的独立输出会整体放弃改写；
 	// 这类并存请求沿用本地原有行为放行并原样转发。
-	for _, bootstrap := range []map[string]any{
+	bootstraps := []map[string]any{
 		standalone("codex_app", "create_thread", delegationEnvelope),
 		standalone("codex_app", "automation_update", "<heartbeat><automation_id>test</automation_id></heartbeat>"),
-	} {
-		body := pageContextRequest(t, standalone("agent", "browser_tabs", browserTabsContext), bootstrap, user)
+	}
+	for _, bootstrap := range bootstraps {
+		body := pageContextRequest(t, standalone("guardian", "guardian_original_evidence", `{"sources":[]}`), bootstrap, user)
 		normalized := responsesEntryNormalize(body)
 		require.Equal(t, body, normalized)
 		require.True(t, accepted(t, normalized))
 	}
 
-	// 未知名称与真实孤立工具结果仍按通用规则拒绝。
+	// 并存的是 agent 上下文时，上游先把它改写为 user message，bootstrap 随后也被改写，
+	// 请求里不再留下独立输出（0.2.27 起，此前 browser_tabs 走上面的原样转发）。
+	for _, bootstrap := range bootstraps {
+		normalized := responsesEntryNormalize(pageContextRequest(t, standalone("agent", "browser_tabs", browserTabsContext), bootstrap, user))
+		require.False(t, gjson.GetBytes(normalized, `input.#(type=="function_call_output")`).Exists())
+		require.True(t, accepted(t, normalized))
+	}
+
+	// agent namespace 不带 call_id 的输出上游不再按名称区分，一律视为注入上下文。
+	for _, name := range []string{"read_file", "browser_info_extra"} {
+		normalized := responsesEntryNormalize(pageContextRequest(t, standalone("agent", name, "context"), user))
+		require.Equal(t, "<external_"+name+">context</external_"+name+">", gjson.GetBytes(normalized, "input.0.content.0.text").String())
+		require.True(t, accepted(t, normalized))
+	}
+
+	// 其他 namespace 的未知名称，以及带 call_id 的真实孤立工具结果，仍按通用规则拒绝。
+	orphan := standalone("agent", "read_file", "unpaired result")
+	orphan["call_id"] = "call_missing"
 	for _, item := range []map[string]any{
-		standalone("agent", "read_file", "unpaired result"),
-		standalone("agent", "browser_info_extra", "tab"),
+		orphan,
 		standalone("guardian", "proposed_plan", "plan"),
+		standalone("cloud_threads", "read_file", "unpaired result"),
+		{"type": "function_call_output", "name": "read_file", "output": "unpaired result"},
 	} {
 		body := responsesEntryNormalize(pageContextRequest(t, standalone("agent", "proposed_plan", "plan"), item, user))
 		require.False(t, accepted(t, body))

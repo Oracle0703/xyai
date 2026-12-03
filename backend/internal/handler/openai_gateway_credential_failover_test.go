@@ -261,14 +261,19 @@ func TestInferenceFailoverExhaustionRestoresRetryAfter(t *testing.T) {
 	require.Equal(t, "17", recorder.Header().Get("Retry-After"))
 }
 
-func TestCopyFailoverRetryAfterRejectsUnsafeRawValues(t *testing.T) {
+// 上游 0.2.27 的 applyRateLimitRetryAfter 取代本地 copyFailoverRetryAfter：下游只收到
+// 重新生成的整数秒（上限 gateway.retry_after_max_seconds，默认 300），原始头不再转发。
+func TestApplyRateLimitRetryAfterNeverForwardsRawValues(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	tests := []struct {
 		name string
 		raw  string
+		want string
 	}{
-		{name: "raw CRLF prefix", raw: "\r\n17"},
-		{name: "oversized surrounding whitespace", raw: strings.Repeat(" ", 129) + "17"},
+		{name: "raw CRLF prefix", raw: "\r\n17", want: "17"},
+		{name: "oversized surrounding whitespace", raw: strings.Repeat(" ", 129) + "17", want: "17"},
+		{name: "beyond downstream cap", raw: "604800", want: "300"},
+		{name: "embedded header injection", raw: "17\r\nX-Injected: 1", want: ""},
 	}
 
 	for _, tt := range tests {
@@ -276,9 +281,12 @@ func TestCopyFailoverRetryAfterRejectsUnsafeRawValues(t *testing.T) {
 			recorder := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(recorder)
 
-			copyFailoverRetryAfter(c, http.Header{"Retry-After": []string{tt.raw}})
+			applyRateLimitRetryAfter(c, &service.UpstreamFailoverError{
+				StatusCode:      http.StatusTooManyRequests,
+				ResponseHeaders: http.Header{"Retry-After": []string{tt.raw}},
+			}, nil)
 
-			require.Empty(t, recorder.Header().Get("Retry-After"))
+			require.Equal(t, tt.want, recorder.Header().Get("Retry-After"))
 		})
 	}
 }
@@ -299,7 +307,7 @@ func TestFailoverExhaustionRejectsSecretBearingRetryAfter(t *testing.T) {
 	require.NotContains(t, recorder.Body.String(), "must-not-leak")
 }
 
-func TestFailoverExhaustionRejectsFarFutureRetryAfterDate(t *testing.T) {
+func TestFailoverExhaustionCapsFarFutureRetryAfterDate(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
@@ -313,10 +321,11 @@ func TestFailoverExhaustionRejectsFarFutureRetryAfterDate(t *testing.T) {
 	}, false)
 
 	require.Equal(t, http.StatusTooManyRequests, recorder.Code)
-	require.Empty(t, recorder.Header().Get("Retry-After"))
+	require.Equal(t, "300", recorder.Header().Get("Retry-After"),
+		"absurd upstream windows must be capped instead of forwarded verbatim")
 }
 
-func TestFailoverExhaustionAllowsBoundedRetryAfterDate(t *testing.T) {
+func TestFailoverExhaustionConvertsRetryAfterDateToSeconds(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
@@ -329,7 +338,8 @@ func TestFailoverExhaustionAllowsBoundedRetryAfterDate(t *testing.T) {
 	}, false)
 
 	require.Equal(t, http.StatusTooManyRequests, recorder.Code)
-	require.Equal(t, retryAfter, recorder.Header().Get("Retry-After"))
+	require.Equal(t, "300", recorder.Header().Get("Retry-After"),
+		"dates are converted to integer seconds and capped")
 }
 
 func TestOpsClassificationTreatsCredentialFailureAsAuthNotInference(t *testing.T) {
@@ -459,4 +469,39 @@ func TestOpsWebSocketCredentialFailoverExhaustedIsRecorded(t *testing.T) {
 	require.Equal(t, "account_auth", job.entry.ErrorPhase)
 	require.Equal(t, http.StatusServiceUnavailable, job.entry.StatusCode)
 	require.Equal(t, service.GrokCredentialUnavailableClientMessage, job.entry.ErrorMessage)
+}
+
+func TestFailoverExhaustionUsesBodyRetryAfterMs(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	h := &OpenAIGatewayHandler{}
+
+	h.handleFailoverExhausted(c, &service.UpstreamFailoverError{
+		StatusCode:   http.StatusTooManyRequests,
+		ResponseBody: []byte(`{"error":{"headers":{"retry-after-ms":"1500"}}}`),
+	}, false)
+
+	require.Equal(t, http.StatusTooManyRequests, recorder.Code)
+	require.Equal(t, "2", recorder.Header().Get("Retry-After"),
+		"body-provided millisecond hints are converted to whole seconds")
+}
+
+func TestFailoverExhaustionCapacityShedOmitsRetryAfter(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	h := &OpenAIGatewayHandler{}
+
+	h.handleFailoverExhausted(c, &service.UpstreamFailoverError{
+		StatusCode:             http.StatusTooManyRequests,
+		RequestScopedTransient: true,
+		ResponseHeaders:        http.Header{"Retry-After": []string{"480"}},
+		ResponseBody: []byte(`{"error":{"type":"server_error","code":"server_is_overloaded",` +
+			`"message":"Our servers are currently overloaded. Please try again later."}}`),
+	}, false)
+
+	require.NotEmpty(t, recorder.Body.String())
+	require.Empty(t, recorder.Header().Get("Retry-After"),
+		"capacity-shed windows must not be forwarded; clients would sleep through a transient blip")
 }
