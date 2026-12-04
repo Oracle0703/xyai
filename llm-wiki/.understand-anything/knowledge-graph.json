@@ -10,8 +10,8 @@
       "karpathy-wiki"
     ],
     "description": "Knowledge graph for Sub2API llm-wiki Index",
-    "analyzedAt": "2026-12-04T07:17:00.233118+00:00",
-    "gitCommitHash": "bba85ea7af6c4d6d285db1a370053cb86d5b6dea"
+    "analyzedAt": "2026-12-04T07:51:45.219177+00:00",
+    "gitCommitHash": "b0b05877b531db59037ff4744187ad11c5c86828"
   },
   "nodes": [
     {
