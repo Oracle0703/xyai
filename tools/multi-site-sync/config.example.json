@@ -2,7 +2,7 @@
   "psql": {
     "command": ["psql", "-h", "127.0.0.1", "-p", "5432", "-U", "CHANGE_ME_DB_USER", "-d", "CHANGE_ME_DB_NAME"],
     "env": {
-      "PGPASSFILE": "/opt/sub2api/ops/.pgpass",
+      "PGPASSFILE": "/opt/xyai-multi-site-sync/.pgpass",
       "PGCONNECT_TIMEOUT": "10",
       "PGAPPNAME": "multi-site-sync"
     },
@@ -27,8 +27,8 @@
       "ssh_host": "192.168.164.237",
       "ssh_port": 32333,
       "ssh_user": "CHANGE_ME_SSH_USER",
-      "usage_export_key": "/opt/sub2api/ops/keys/site-124-usage-export",
-      "user_sync_key": "/opt/sub2api/ops/keys/site-124-user-sync"
+      "usage_export_key": "/opt/xyai-multi-site-sync/keys/site-124-usage-export",
+      "user_sync_key": "/opt/xyai-multi-site-sync/keys/site-124-user-sync"
     }
   ],
   "alert": {
@@ -37,13 +37,13 @@
     "smtp_port": 465,
     "smtp_security": "ssl",
     "smtp_user": "CHANGE_ME@example.com",
-    "smtp_password_file": "/opt/sub2api/ops/.smtp-password",
+    "smtp_password_file": "/opt/xyai-multi-site-sync/.smtp-password",
     "from": "CHANGE_ME@example.com",
     "to": ["CHANGE_ME@example.com"],
     "subject_prefix": "[multi-site-sync]",
     "backoff_seconds": 3600,
     "timeout_seconds": 20
   },
-  "state_file": "/var/lib/sub2api-multi-site-sync/state.json",
-  "lock_dir": "/var/lib/sub2api-multi-site-sync"
+  "state_file": "/var/lib/xyai-multi-site-sync/state.json",
+  "lock_dir": "/var/lib/xyai-multi-site-sync"
 }

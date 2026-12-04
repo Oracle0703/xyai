@@ -574,11 +574,12 @@ Windows 没有 make 时, 直接运行 Makefile 内对应原始命令。
 
 ## 多站点用量与人员同步（118 ⇄ 外站）
 
-设计、上线顺序与回滚唯一入口：`docs/features/multi-node-usage-sync-design-cn.md`。状态：代码与脚本已入库，尚未部署；部署后在此补实际状态。
+设计、上线顺序与回滚唯一入口：`docs/features/multi-node-usage-sync-design-cn.md`。状态（2026-12-04）：124 权限治理与人员同步已上线（`apply`，118 每 10 分钟）；124 的用量导出一侧已装好；118 的用量同步定时任务与历史回刷要等 118 发版带上 migration 266 之后再开，进度以设计文档 §10 为准。
 
-- 脚本在 `tools/multi-site-sync/`，服务器上的 `/opt/sub2api/ops/` 只是仓库安装副本，不在服务器上直接改。只依赖 Python 3.8 标准库、`psql`、`ssh`；用法、配置键与退出码写在各文件头。
-- 118 侧：`sync_external_usage.py`（cron 每日 01:00 北京时间）与 `sync_users.py`（每 10 分钟，错开到 5 分；01:00 前先兜底跑一次），共用 `sync_common.py`。配置 `/opt/sub2api/ops/multi-site-sync.json`（示例 `config.example.json`）；数据库与 SMTP 密码放 `PGPASSFILE`、`smtp_password_file`，不进配置文件。
-- 外站侧：`remote/export_usage_daily.sh`、`remote/apply_user_sync.sh` 分别是两把 SSH 密钥在 `authorized_keys` 里的强制命令，同目录 `site.conf`（示例 `remote/site.conf.example`）。`backend/internal/repository/sql/` 的两份函数 SQL 用应用表属主手工执行，文件改动后重新执行；签名变化先 `DROP FUNCTION` 旧签名。
+- 脚本在 `tools/multi-site-sync/`，两站都装在 root 所有的 `/opt/xyai-multi-site-sync/`（仓库安装副本，不在服务器上直接改）。不要装进 `/opt/sub2api`：118 那里是必须保持干净的发布工作树，且应用目录归应用用户所有，强制命令脚本放进去应用用户就能替换。只依赖 Python 3.8 标准库、`psql`、`ssh`；用法、配置键与退出码写在各文件头。
+- 118 侧：运行用户 `xyai-sync`（无登录 shell，主目录 `/var/lib/xyai-multi-site-sync` 放告警状态、进程锁、`known_hosts`），数据库角色 `multi_site_sync`（`users` 六列只读，外加两张外站表）。`/etc/cron.d/xyai-multi-site-sync`：`sync_users.py` 每 10 分钟（错开到 5 分）并在 01:00 先兜底跑一次，`sync_external_usage.py` 每日 01:00 紧随其后；二者共用 `sync_common.py`。日志 `/var/log/xyai-multi-site-sync/{users,usage}.log`（logrotate 按周）。配置 `multi-site-sync.json`（示例 `config.example.json`，`root:xyai-sync` 0640）；数据库与 SMTP 密码放 `PGPASSFILE`、`smtp_password_file`，不进配置文件。告警发给配置里的 `alert.to`。
+- 外站侧：`remote/export_usage_daily.sh`、`remote/apply_user_sync.sh` 分别是两把 SSH 密钥在 `authorized_keys` 里的强制命令（`restrict,from="<118 私网地址>",command="..."`），同目录 `site.conf`（示例 `remote/site.conf.example`）。两把密钥共用登录用户 `xyai-sync`，其主目录与 `authorized_keys` 归 root。`backend/internal/repository/sql/` 的两份函数 SQL 用应用表属主手工执行，文件改动后重新执行；签名变化先 `DROP FUNCTION` 旧签名。
+- 连不上外站时先看两处：124 的 sshd 有 TCP wrappers，`/etc/hosts.allow` 里要有 118 的私网地址，否则报 `kex_exchange_identification: Connection reset by peer`；118 运行用户的 `known_hosts` 要有 124 全部类型的主机密钥，只有一种时可能报 `Host key verification failed`。
 - 用量同步：自动窗口从 `min(昨天-2 天, 上次成功日或站点 first_date)` 到昨天，连续失败后自动补齐。手工 `--from`/`--to` 必须带 `--site`；`--from` 晚于水位次日、`--to` 晚于昨天会被拒（退出码 2）。某天请求数比库内少则整轮拒绝并保留旧数据，确属外站有意清理才带 `--allow-shrink`，且必须同时写明 `--site`、`--from`、`--to`（不能落在自动窗口上，否则退出码 2）。`--dry-run` 不写库。
 - 人员同步：118 只送快照。演练/落库（`USER_SYNC_MODE`，缺省 `dry-run`）、管理员白名单、一次性 force（在外站 `touch` 标志文件，一小时内有效、用一次即删）都只在外站 `site.conf` 与本机操作，118 侧没有对应参数。force 标志进入数据库调用就算用掉：那一轮被函数拒绝或数据库失败时，告警里会写 `force flag ... was used up`，修好原因后要重新 `touch`。批量停用阈值是启用非白名单账号数的 10%（向下取整，至少 1）。被拒原因见 security-and-reliability“多站点用量与人员同步边界”。
 - 观测：`SELECT id, site_id, window_start, window_end, status, unmatched_emails, error_message, started_at FROM external_usage_sync_runs ORDER BY id DESC LIMIT 10;` 最近一次失败或水位未到昨天（01:30 后）时，报表页外站水位显示告警徽标。告警邮件按告警键退避（缺省 1 小时）。

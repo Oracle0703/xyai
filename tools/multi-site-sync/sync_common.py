@@ -5,7 +5,7 @@ docs/features/multi-node-usage-sync-design-cn.md §6、§7.3。
 
 约定：SyncError 及其子类的消息可以直接写日志和告警邮件，构造时不得带入快照内容。
 
-配置文件（JSON，缺省 /opt/sub2api/ops/multi-site-sync.json，示例见 config.example.json）：
+配置文件（JSON，缺省 /opt/xyai-multi-site-sync/multi-site-sync.json，示例见 config.example.json）：
     psql.command          psql 命令及连接参数（列表）。脚本固定追加 -X -q -A -t -w -v ON_ERROR_STOP=1。
     psql.env              追加给 psql 的环境变量，如 PGPASSFILE；密码不写进本配置。
     psql.timeout_seconds  单次 psql 调用的超时，缺省 300。
@@ -39,7 +39,7 @@ except ImportError:  # Windows 开发机跑单元测试时没有 fcntl，进程�
     fcntl = None
 
 BEIJING = timezone(timedelta(hours=8))
-DEFAULT_CONFIG_PATH = "/opt/sub2api/ops/multi-site-sync.json"
+DEFAULT_CONFIG_PATH = "/opt/xyai-multi-site-sync/multi-site-sync.json"
 REDACTED = "[REDACTED]"
 LOG = logging.getLogger("multi-site-sync")
 

@@ -2,12 +2,13 @@
 # 外站（124）用量导出强制命令，对应 SSH 密钥 1。
 # 规则见 docs/features/multi-node-usage-sync-design-cn.md §4.2、§6.3。
 #
-# 部署：与 site.conf 放在同一目录（/opt/sub2api/ops/），专用登录用户的 authorized_keys 写：
-#   from="192.168.164.52",command="/opt/sub2api/ops/export_usage_daily.sh",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty ssh-ed25519 AAAA... usage-export
+# 部署：与 site.conf 放在同一目录（/opt/xyai-multi-site-sync/，root 所有），专用登录用户的 authorized_keys
+# （root 所有，登录用户自己改不了）写：
+#   restrict,from="192.168.164.52",command="/opt/xyai-multi-site-sync/export_usage_daily.sh" ssh-ed25519 AAAA... usage-export
 #
 # 输入：两个日期只从 SSH_ORIGINAL_COMMAND 读取，格式必须严格是 "YYYY-MM-DD YYYY-MM-DD"（闭区间），
 #       不接受命令行参数，不读 stdin。本机自测：
-#   SSH_ORIGINAL_COMMAND="2026-12-01 2026-12-03" /opt/sub2api/ops/export_usage_daily.sh
+#   SSH_ORIGINAL_COMMAND="2026-12-01 2026-12-03" /opt/xyai-multi-site-sync/export_usage_daily.sh
 #
 # 输出：stdout 一行 JSON：site_id、window_start、window_end、row_count、total_requests、
 #       total_actual_cost、rows。金额是十进制字符串。明细与合计出自同一条语句（同一快照）。

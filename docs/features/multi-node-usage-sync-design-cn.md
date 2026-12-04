@@ -51,7 +51,7 @@
 | 用户与认证现状 | 155 名活跃用户，100% `signup_source='email'` 且 `auth_identities` 全为 `email`（OIDC/微信/钉钉均关闭）；已配置 `smtp_host=smtp.263.net` | 建站未迁入 `usage_logs`（首条记录 `2026-12-02 16:51:07+08`，绝无 118 历史行） |
 | 请求归档 | 已开启，由本机每日定时脚本清理 | 试跑期暂关；扩盘后开启并配同类每日清理脚本 |
 | 上游账号池 | 已禁用并取消勾选 `c-02`、`c-03` | 独占运行 `c-02`、`c-03` 及后续分给 124 的账号（`公司的2` 为静态 API Key） |
-| 124 待清理残留基线 | — | 当前仍含 `registration_enabled=true`、`password_reset_enabled=true`、4 名 `admin`、7 名 `sub_admin`、5 条 `department_access_grants`、1 条 `organization_access_grants`、306 条活跃 `user_subscriptions`（`default_subscriptions=[]`，`default_platform_quotas` 全 `null`），均须在推广分流前清理 |
+| 124 待清理残留基线 | — | 调研时含 `registration_enabled=true`、`password_reset_enabled=true`、4 名 `admin`、7 名 `sub_admin`、5 条 `department_access_grants`、1 条 `organization_access_grants`、306 条活跃 `user_subscriptions`（`default_subscriptions=[]`，`default_platform_quotas` 全 `null`）。权限、注册与找回密码已于 2026-12-04 清理（§10），活跃订阅当日为 231 条、待归属站点清单后清退 |
 
 ---
 
@@ -362,21 +362,21 @@ flowchart LR
    - **明确权责**：124 停用全部部门/组织负责人能力，124 的订阅分配、额度重置、账号池与分组维护统一由 124 站点管理员操作；118 继续作为全公司部门/组织负责人唯一后台。
 2. **双站存量订阅按归属站点清理（彻底堵住额度翻倍）**：
    - 按 1:A 分流清单明确每名员工的唯一归属站点（118 或 124）；
-   - 在 124 上将**非 124 归属员工**的存量活跃 `user_subscriptions`（当前共 306 条）全部撤销/清退（必要时一并停用其迁入的 124 存量 `api_keys`）；
+   - 在 124 上将**非 124 归属员工**的存量活跃 `user_subscriptions`（调研时 306 条，2026-12-04 为 231 条）全部撤销/清退（必要时一并停用其迁入的 124 存量 `api_keys`）；
    - 对已切至 124 的员工，切换完成后撤销其在 118 上对应的重叠订阅；
    - 核对 124 `settings` 中 `default_subscriptions = []`、`default_platform_quotas` 全 `null` 且新建用户 `balance = 0`，确保同步过去的新用户不会自动获发额度。
 
 ### 7.2 124 注册、找回密码与改密收口清单
 
-1. 将 124 `settings.registration_enabled` 设为 `'false'`（当前为 `'true'`）；
-2. 将 124 `settings.password_reset_enabled` 设为 `'false'`（当前为 `'true'`，避免用户在 124 自助重置密码后被下轮同步覆盖）；
+1. 将 124 `settings.registration_enabled` 设为 `'false'`（2026-12-04 已改）；
+2. 将 124 `settings.password_reset_enabled` 设为 `'false'`（2026-12-04 已改；避免用户在 124 自助重置密码后被下轮同步覆盖）；
 3. 核查并确认全部第三方自动注册 / 绕过注册开关关闭（`dingtalk_connect_bypass_registration=false` 及 OIDC / LinuxDo / WeChat / GitHub / Google 均关闭）；
 4. 自助换绑登录邮箱的接口存在且没有开关：`POST /api/v1/user/account-bindings/email`（`BindEmailIdentity`）凭当前密码和发往新邮箱的验证码即可替换主邮箱，只受 `registration_email_suffix_whitelist` 与邮箱黑名单限制，不受 `registration_enabled` 控制。须核查两站该白名单已限定为公司域名；公司每人仅一个邮箱、收不到另一个公司邮箱的验证码，实际难以触发。一旦发生：在 124 换绑的账号会被下轮同步停用并按原邮箱新建空账号，在 118 换绑按 §7.4 处置。个人中心改密 `PUT /api/v1/user/password` 同样无全局关闭开关，员工接入说明明确约定**改密统一在 118 操作**（若在 124 误改密码，下轮同步会在 10 分钟内以 118 为准覆盖）；
 5. 运维约定：不在 124 后台手工新建普通用户，常规员工离职/停用统一优先在 118 操作。
 
 ### 7.3 118 → 124 人员单向同步（`SECURITY DEFINER` 差集规则 + 双密钥隔离）
 
-使用**独立的第二把私网 SSH 密钥**（`authorized_keys` 强制绑定 `from="192.168.164.52",command="/opt/sub2api/ops/apply_user_sync.sh",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty`）与 124 独立角色 `user_syncer`（仅具 `EXECUTE ON FUNCTION apply_user_sync(JSONB, TEXT[], BOOLEAN)` 权限），由 `tools/multi-site-sync/sync_users.py` 默认每 10 分钟执行一次（管理员可手工立即触发，01:00 用量汇总前兜底执行一次）：
+使用**独立的第二把私网 SSH 密钥**（`authorized_keys` 强制绑定 `restrict,from="192.168.164.52",command="/opt/xyai-multi-site-sync/apply_user_sync.sh"`；`restrict` 关闭转发、pty 等全部可选能力，以后 OpenSSH 新增的能力也默认关闭）与 124 独立角色 `user_syncer`（仅具 `EXECUTE ON FUNCTION apply_user_sync(JSONB, TEXT[], BOOLEAN)` 权限），由 `tools/multi-site-sync/sync_users.py` 默认每 10 分钟执行一次（管理员可手工立即触发，01:00 用量汇总前兜底执行一次）：
 
 1. 118 导出活跃用户 JSON 快照：`{ (LOWER(BTRIM(email)) AS norm_email, email, password_hash, username) | deleted_at IS NULL AND status = 'active' }`；
 2. 经密钥 2 传给 124 `apply_user_sync` 在单事务内完成差集停用（自动经 `184` 触发器失效全部有效 Key 缓存并记 `disabled_by_sync=TRUE`）、仅恢复 `disabled_by_sync=TRUE` 的回归用户（**不覆盖 124 管理员本地手工停用**）、新增 `users` + `auth_identities`、以及改密/用户名同步；
@@ -413,7 +413,7 @@ flowchart LR
 | **E4** | **外站行只在 `organizationUsageDaysCTE` 合并一次；平台筛选与平台拆分一律用 `organizationUsagePlatformExpr`** | 主表/组织/趋势/周期（`usage_rows`）与部门/平台卡片（`breakdowns`）共用该 CTE；在别处另写一遍合并，或对外站行直接用 `usageLogEffectivePlatformExpr`（外站行没有分组和账号，会全部落到 `unknown`），卡片与主表数字就不平。 |
 | **E5** | **124 导出函数与人员同步函数均必须采用 `SECURITY DEFINER` 且 DDL 入库受测** | `export_external_usage_daily` 兼顾最小脱敏列与索引下推，且单测锁定平台表达式与 `usageLogEffectivePlatformExpr` 一致；`apply_user_sync` 规避 migration 184 触发器非 `SECURITY DEFINER` 导致 `user_syncer` 读 `api_keys` 报错或明文 Key 泄露。 |
 | **E6** | **T+1 是结构性属性，页面与 Excel 必须显式展示外站水位，且 `stale` 判定带 `01:30` 宽限** | 前端每次请求必带 `as_of`，当天外站行按 `< calendarDay(as_of)` 裁剪；若无 `01:30` 宽限，每日 `00:00–01:00` 必然误报 `stale`。 |
-| **E7** | **推广分流前必须清退非归属站点订阅、124 残留管理权限，并关闭注册与找回密码** | 124 当前残留 306 条活跃订阅、4 名 `admin`、7 名 `sub_admin`、5 条部门授权、1 条组织授权且 `registration_enabled=true`、`password_reset_enabled=true`。 |
+| **E7** | **推广分流前必须清退非归属站点订阅、124 残留管理权限，并关闭注册与找回密码** | 124 调研时残留 306 条活跃订阅、4 名 `admin`、7 名 `sub_admin`、5 条部门授权、1 条组织授权且 `registration_enabled=true`、`password_reset_enabled=true`；除订阅外已于 2026-12-04 清理。 |
 | **E8** | **人员同步必须按差集停用、仅恢复 `disabled_by_sync=TRUE` 账号、新增须同步写 `auth_identities`，空快照与超阈值批量停用必须拒绝** | 差集覆盖 118 改邮箱/停用/删除；`external_user_sync_state` 防止覆盖 124 本地手工停用；`userRepository.create` 配套写入 `auth_identities`；118 侧快照为空或被截断时，无保护的差集会停用 124 全员。 |
 | **E9** | **两站 OAuth 上游账号必须严格互斥，且若上线前曾向 118 临时补录 `tmp124:` 日志须先清账再回刷** | OAuth 同号双活会互踢 refresh token；不先清临时补录行会导致 `12-02`~补录日数据在 `usage_logs` 与 `external_usage_user_daily_rollups` 重复计算。 |
 | **E10** | **用量导出与人员同步拆分两把受限 SSH 密钥与两个 `EXECUTE`-only 角色，脚本与测试入库 `tools/multi-site-sync/`** | 避免只读通道混入写权限、连续失败超 3 天漏补、合法 0 用量误报，以及脚本脱离仓库版本控制与测试覆盖。 |
@@ -449,9 +449,10 @@ flowchart LR
 
 部署要点（脚本只用 Python 3.8 标准库、`psql` 与 `ssh`，文件头有完整说明）：
 
-- **118**：`sync_common.py`、`sync_external_usage.py`、`sync_users.py` 放同一目录；配置 `/opt/sub2api/ops/multi-site-sync.json`（权限 0600，示例 `tools/multi-site-sync/config.example.json`：本机 `psql` 命令、各站点 `site_id`/`first_date`/SSH 目标与两把私钥路径、SMTP 告警、状态文件与锁目录），数据库与 SMTP 密码分别放 `PGPASSFILE` 和 `smtp_password_file`，不写进配置。运行用户的 `known_hosts` 预先写入 124 主机密钥（脚本使用 `BatchMode` 与 `StrictHostKeyChecking=yes`）。同步库用户只需：`users` 只读；`external_usage_user_daily_rollups` 查、删、插；`external_usage_sync_runs` 查、插、改及其序列。
-- **124**：`export_usage_daily.sh`、`apply_user_sync.sh` 与 `site.conf`（示例 `tools/multi-site-sync/remote/site.conf.example`）同放 `/opt/sub2api/ops/`，root 所有、两个同步登录用户只读；`run/` 子目录对人员同步登录用户可写，放进程锁与 force 标志。依赖 `flock`、`sha256sum` 与 GNU coreutils。密钥 1 的 `authorized_keys` 行与 §7.3 密钥 2 同构，`command=` 换成 `export_usage_daily.sh`。两份函数 SQL 用应用表属主（非超级用户）执行。
-- **cron（118，服务器时区不是北京时间时加 `CRON_TZ=Asia/Shanghai`）**：`5-55/10 * * * *` 跑 `sync_users.py`；`0 1 * * *` 先跑一次 `sync_users.py` 再跑 `sync_external_usage.py`。十分钟任务错开到 5 分，避免与 01:00 的兜底执行抢进程锁（抢不到的一方退出码 3）。
+- **安装目录**：两站都用 root 所有的 `/opt/xyai-multi-site-sync/`，不放进 `/opt/sub2api`。118 的 `/opt/sub2api` 是必须保持干净的发布工作树；两站的应用目录都归应用用户所有，强制命令脚本放在里面，应用用户就能替换它。
+- **118**：`sync_common.py`、`sync_external_usage.py`、`sync_users.py` 放安装目录；配置 `multi-site-sync.json`（`root:xyai-sync` 0640，不含密码，示例 `tools/multi-site-sync/config.example.json`：本机 `psql` 命令、各站点 `site_id`/`first_date`/SSH 目标与两把私钥路径、SMTP 告警、状态文件与锁目录），数据库与 SMTP 密码分别放 `PGPASSFILE` 和 `smtp_password_file`（0600，属运行用户），两把私钥在 `keys/`（0700）。运行用户 `xyai-sync` 没有登录 shell，主目录 `/var/lib/xyai-multi-site-sync` 放告警状态、进程锁与 `known_hosts`。`known_hosts` 预先写入 124 的**全部类型**主机密钥（脚本使用 `BatchMode` 与 `StrictHostKeyChecking=yes`；只写一种时客户端可能协商到另一种，报 `Host key verification failed`），密钥从 124 本机读取，不用 `ssh-keyscan` 盲信。同步库用户 `multi_site_sync` 只需：`users` 的 `id, email, password_hash, username, status, deleted_at` 六列只读；`external_usage_user_daily_rollups` 查、删、插；`external_usage_sync_runs` 查、插、改及其序列（后两张表在 migration 266 之后才能授权）。
+- **124**：`export_usage_daily.sh`、`apply_user_sync.sh` 与 `site.conf`（示例 `tools/multi-site-sync/remote/site.conf.example`）同放安装目录，root 所有；`site.conf` 为 `root:xyai-sync` 0640，`.pgpass` 属登录用户 0600；`run/` 子目录对登录用户可写，放进程锁与 force 标志。两把密钥共用一个登录用户 `xyai-sync`（密码锁定），靠各自的强制命令和两个数据库角色隔离；该用户的主目录和 `authorized_keys` 归 root，账号自己放宽不了限制。密钥 1 的 `authorized_keys` 行与 §7.3 密钥 2 同构，`command=` 换成 `export_usage_daily.sh`。124 的 sshd 另有 TCP wrappers（`/etc/hosts.deny` 为 `sshd:ALL`），`/etc/hosts.allow` 必须有 118 的私网地址（`sshd:192.168.164.52`），否则连接在密钥交换前被重置（`kex_exchange_identification: Connection reset by peer`）。依赖 `flock`、`sha256sum` 与 GNU coreutils。两份函数 SQL 用应用表属主（非超级用户）执行。
+- **cron（118，`/etc/cron.d/xyai-multi-site-sync`，以 `xyai-sync` 运行；服务器时区不是北京时间时加 `CRON_TZ=Asia/Shanghai`）**：`5-55/10 * * * *` 跑 `sync_users.py`；`0 1 * * *` 先跑一次 `sync_users.py` 再跑 `sync_external_usage.py`。十分钟任务错开到 5 分，避免与 01:00 的兜底执行抢进程锁（抢不到的一方退出码 3）。输出追加到 `/var/log/xyai-multi-site-sync/{users,usage}.log`，按周轮转。
 
 后续变更：两份函数 DDL 改动后随发版在 124 重新执行（`CREATE OR REPLACE`，幂等；签名变化时先 `DROP FUNCTION` 旧签名，否则会留下重载）；`tools/multi-site-sync/` 脚本同样从仓库重新安装，不在服务器上直接改。
 
@@ -505,11 +506,13 @@ flowchart LR
   - 124 非回环网卡故障 IPv6 已持久化禁用（`/etc/sysctl.d/99-disable-ipv6-egress.conf`）；
   - 118 后台已禁用并取消勾选 `c-02`、`c-03`，两站 OAuth 账号池已互斥；
   - 完成架构、双 `SECURITY DEFINER` 最小权限函数、`01:30` 水位宽限、脚本入库与治理细节定稿。
-  - **阶段 1 已实现（2026-12-04，分支 `feature/hy/10245_multi_site_usage_sync`，未部署）**：migration `266`、两份函数 SQL、组织用量后端合并与水位、前端水位与 Excel、`tools/multi-site-sync/` 脚本与测试。§9.3 各项本地通过；另在本机用 PG16 的两个库分别充当 118 与 124、真实 `psql` 14 端到端实跑：导出、人员同步（演练/落库/幂等/批量停用被拒/force 标志/恢复同步停用且不恢复本地停用/白名单为空或写错被拒/角色直连原表被拒）、用量同步（演练/落库/幂等替换/变少被拒与 `--allow-shrink`/缺口与当天被拒/零用量窗口/未匹配邮箱计数/远端失败保留旧数据并记失败），最后 118 报表合计与手工计算一致、水位与 `stale` 正确。实跑中 SSH 用本机脚本代替，两个强制命令脚本只把进程替换改成临时文件（Windows 版 `psql` 打不开 `/dev/fd`）。
-  - 未在本机验证、留待上线演练确认：真实 SSH 强制命令与 `from=` 限制、Python 3.8 实机运行（本机只有 3.11，已按 3.8 语法检查）、真实 `flock` 并发互斥、SMTP 实际发信。
+  - **阶段 1 已实现（2026-12-04，分支 `feature/hy/10245_multi_site_usage_sync`）**：migration `266`、两份函数 SQL、组织用量后端合并与水位、前端水位与 Excel、`tools/multi-site-sync/` 脚本与测试。§9.3 各项本地通过；另在本机用 PG16 的两个库分别充当 118 与 124、真实 `psql` 14 端到端实跑：导出、人员同步（演练/落库/幂等/批量停用被拒/force 标志/恢复同步停用且不恢复本地停用/白名单为空或写错被拒/角色直连原表被拒）、用量同步（演练/落库/幂等替换/变少被拒与 `--allow-shrink`/缺口与当天被拒/零用量窗口/未匹配邮箱计数/远端失败保留旧数据并记失败），最后 118 报表合计与手工计算一致、水位与 `stale` 正确。实跑中 SSH 用本机脚本代替，两个强制命令脚本只把进程替换改成临时文件（Windows 版 `psql` 打不开 `/dev/fd`）。
+  - **阶段 3 已上线（2026-12-04）**：124 清空两张授权表，角色收敛为 4 名 `admin`（即站点管理员白名单，名单只写在 124 `site.conf`）加 151 名普通用户，`registration_enabled`、`password_reset_enabled` 改为 `false`；第三方登录与绕过注册开关核查均为关闭，`registration_email_suffix_whitelist` 只有公司域名。人员同步演练结果与预检一致（新增 2、停用 0）后切到 `apply`，118 每 10 分钟定时执行，第二轮起无变更。变更前的授权行、被降级账号的角色与两项设置备份在 124 `/root/ms10245-governance-backup-20261204145359.sql`。
+  - **阶段 4 的 124 一侧已安装（2026-12-04）**：导出函数、`usage_exporter`、密钥 1 与 `export_usage_daily.sh`；经密钥 1 导出 `2026-12-02` 起的数据与 124 `usage_logs` 直接聚合一致。118 一侧等阶段 2。
+  - 上线演练已确认：两个角色直查任何表都被拒且不能执行对方的函数；真实 SSH 强制命令（密钥 1 的非法参数退出码 2；密钥 2 附带的参数被忽略，仍只按 stdin 校验）；Python 3.8.10 实机运行；真实 `flock`（单轮）；SMTP 实际发信。上线前 118 没有 `tmp124:` 补录行，无需清账。
+  - 仍未验证：`from=` 的反向用例（124 公网入口先被 TCP wrappers 重置，测不到这一层）、`flock` 并发互斥、§9.3 验收第 2 条（118 停用测试用户后 124 跟随停用、本地手工停用不被恢复——需要专用测试账号）。
 - **待办**：
-  1. 代码评审并合入；
-  2. 118 升级发版并验证空外站表零回归；
-  3. 确认 124 站点管理员白名单与 1:A 归属站点清单，完成推广前 124 残留管理权限与非归属订阅清理、关闭 124 注册与找回密码并启用差集人员同步；
-  4. 若上线前曾临时补录 `tmp124:` 应急日志，先在 118 清账再部署 01:00 定时汇总并完成历史回刷核账；
-  5. 上线后把实际部署状态（站点、定时任务、白名单负责人）补进 `llm-wiki/wiki/ops.md`；代码层面的 wiki 已随阶段 1 更新。
+  1. 118 发版（0.2.27 与本功能一起）并验证空外站表零回归；
+  2. 发版后给 `multi_site_sync` 授权两张外站表，01:00 定时加上 `sync_external_usage.py`，回刷 `2026-12-02` 至昨天并核账；
+  3. 拿到 1:A 归属站点清单后清退 124 非归属订阅（当前 231 条活跃订阅未动）；
+  4. 用专用测试账号补做验收第 2 条。

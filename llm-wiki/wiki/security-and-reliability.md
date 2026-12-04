@@ -110,7 +110,7 @@
 - 一次性 force 标志在 `remote/apply_user_sync.sh` 调用数据库之前删除，保证最多生效一次；此后函数拒绝或数据库失败都不恢复，失败输出带 `force_consumed=true`。不要改成“成功后再删”或“失败后恢复”。
 - 同步失败原因（`external_usage_sync_runs.error_message`）不进组织用量接口：部门/组织负责人也能看报表，而失败文本来自 SSH 与远端报错，可能带内网地址、端口和脚本路径。`external_sites` 只给 `site_id`、`synced_through`、`last_sync_at`、`last_status`、`stale`。
 - 只恢复同步自己停用的账号（`external_user_sync_state.disabled_by_sync`），外站管理员手工停用的不恢复；白名单账号不停用、不恢复、不改密码。停用经触发器使该用户全部 API Key 的认证缓存失效。
-- 快照含 `password_hash`，两端都不落盘、不写日志。用量与人员各用一把受限 SSH 密钥（`authorized_keys` 强制命令）。
+- 快照含 `password_hash`，两端都不落盘、不写日志。用量与人员各用一把受限 SSH 密钥（`authorized_keys` 里 `restrict` + `from=` + 强制命令）。两把密钥共用外站一个登录用户，隔离靠强制命令和两个数据库角色；该用户的主目录、`authorized_keys`、强制命令脚本与 `site.conf` 都归 root，登录用户和应用用户都改不了。安装目录在应用目录之外（见 ops“多站点用量与人员同步”），不要挪回应用用户可写的路径。
 
 ## 部门数据隔离
 

@@ -2,8 +2,9 @@
 # 外站（124）人员同步强制命令，对应 SSH 密钥 2。
 # 规则见 docs/features/multi-node-usage-sync-design-cn.md §4.3、§7.3。
 #
-# 部署：与 site.conf 放在同一目录（/opt/sub2api/ops/），专用登录用户的 authorized_keys 写：
-#   from="192.168.164.52",command="/opt/sub2api/ops/apply_user_sync.sh",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty ssh-ed25519 AAAA... user-sync
+# 部署：与 site.conf 放在同一目录（/opt/xyai-multi-site-sync/，root 所有），专用登录用户的 authorized_keys
+# （root 所有，登录用户自己改不了）写：
+#   restrict,from="192.168.164.52",command="/opt/xyai-multi-site-sync/apply_user_sync.sh" ssh-ed25519 AAAA... user-sync
 #
 # 118 只能送快照。SSH_ORIGINAL_COMMAND 与命令行参数一律忽略，下面三项只取自本机：
 #   白名单        site.conf 的 SITE_ADMIN_WHITELIST（逗号分隔，不能为空）
