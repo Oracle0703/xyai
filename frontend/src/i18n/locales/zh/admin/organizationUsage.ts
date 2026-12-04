@@ -24,6 +24,12 @@ export default {
       applyFiltersBeforeExport: '请先查询筛选条件后再导出。'
     },
     overview: { title: '用量概览' },
+    externalSites: {
+      synced: '外站 {site} 已汇总至 {date}（T+1）',
+      stale: '外站 {site} 汇总延迟或失败，仅至 {date}',
+      never: '外站 {site} 尚未汇总成功',
+      staleHint: '外站汇总延迟或失败，当前报表可能缺少外站最新日期数据。'
+    },
     trend: {
       title: '用量趋势',
       granularity: '趋势粒度',

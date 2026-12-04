@@ -43,6 +43,7 @@
           :champions="report.champions"
           :range="report.range"
           :attribution="t('admin.departments.attribution')"
+          :external-sites="report.external_sites"
         />
         <OrganizationUsageTrendChart
           :points="trendPoints"

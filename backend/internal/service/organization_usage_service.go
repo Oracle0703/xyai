@@ -102,17 +102,31 @@ type OrganizationUsageChampions struct {
 	Month *OrganizationUsagePeriod `json:"month"`
 }
 
+// OrganizationUsageExternalSiteStatus tells a report reader how far one independently deployed
+// site's usage has been merged. External sites deliver whole closed days once a night, so the
+// report's as_of does not describe them.
+type OrganizationUsageExternalSiteStatus struct {
+	SiteID string `json:"site_id"`
+	// SyncedThrough is the last day (YYYY-MM-DD) covered by a successful sync, empty if none.
+	SyncedThrough string `json:"synced_through"`
+	LastSyncAt    string `json:"last_sync_at,omitempty"`
+	LastStatus    string `json:"last_status"`
+	// Stale means the report may lack this site's recent days: see organizationUsageExternalSiteStale.
+	Stale bool `json:"stale"`
+}
+
 type OrganizationUsageSummaryResponse struct {
-	Departments    []OrganizationUsageDepartment    `json:"departments,omitempty"`
-	Platforms      []OrganizationUsagePlatform      `json:"platforms,omitempty"`
-	ScopeVersion   string                           `json:"scope_version,omitempty"`
-	AppliedFilters *OrganizationUsageAppliedFilters `json:"applied_filters,omitempty"`
-	Range          OrganizationUsageRange           `json:"range"`
-	Overview       OrganizationUsageOverview        `json:"overview"`
-	Organizations  []OrganizationUsageOrganization  `json:"organizations"`
-	Champions      OrganizationUsageChampions       `json:"champions"`
-	Items          []OrganizationUsageSummaryItem   `json:"items"`
-	Pagination     OrganizationUsagePagination      `json:"pagination"`
+	Departments    []OrganizationUsageDepartment         `json:"departments,omitempty"`
+	Platforms      []OrganizationUsagePlatform           `json:"platforms,omitempty"`
+	ScopeVersion   string                                `json:"scope_version,omitempty"`
+	AppliedFilters *OrganizationUsageAppliedFilters      `json:"applied_filters,omitempty"`
+	ExternalSites  []OrganizationUsageExternalSiteStatus `json:"external_sites,omitempty"`
+	Range          OrganizationUsageRange                `json:"range"`
+	Overview       OrganizationUsageOverview             `json:"overview"`
+	Organizations  []OrganizationUsageOrganization       `json:"organizations"`
+	Champions      OrganizationUsageChampions            `json:"champions"`
+	Items          []OrganizationUsageSummaryItem        `json:"items"`
+	Pagination     OrganizationUsagePagination           `json:"pagination"`
 }
 
 type OrganizationUsagePeriodsResponse struct {
@@ -237,6 +251,8 @@ type OrganizationUsageSummaryRepositoryResult struct {
 	Champions      OrganizationUsageChampions
 	Items          []OrganizationUsageSummaryItem
 	Total          int64
+	// ExternalSites comes back without Stale; the service derives it from its clock.
+	ExternalSites []OrganizationUsageExternalSiteStatus
 }
 
 type OrganizationUsagePeriodsRepositoryResult struct {
@@ -306,9 +322,16 @@ func (s *OrganizationUsageService) Summary(ctx context.Context, query Organizati
 	if err != nil {
 		return nil, err
 	}
+	if len(result.ExternalSites) > 0 {
+		serverNow := s.now()
+		for i := range result.ExternalSites {
+			result.ExternalSites[i].Stale = organizationUsageExternalSiteStale(serverNow, result.ExternalSites[i])
+		}
+	}
 	return &OrganizationUsageSummaryResponse{
 		ScopeVersion: result.ScopeVersion, AppliedFilters: result.AppliedFilters,
-		Departments: result.Departments, Platforms: result.Platforms,
+		ExternalSites: result.ExternalSites,
+		Departments:   result.Departments, Platforms: result.Platforms,
 		Range:         OrganizationUsageRange{StartDate: query.StartDate, EndDate: query.EndDate, AsOf: base.asOfCanonical},
 		Overview:      result.Overview,
 		Organizations: result.Organizations,
@@ -424,6 +447,30 @@ func (s *OrganizationUsageService) Trend(ctx context.Context, query Organization
 		Granularity: granularity,
 		Points:      points,
 	}, nil
+}
+
+// The external usage sync runs at 01:00 Asia/Shanghai; until this time of day yesterday is not
+// yet expected to be covered.
+const (
+	organizationUsageExternalSyncDueHour   = 1
+	organizationUsageExternalSyncDueMinute = 30
+)
+
+// organizationUsageExternalSiteStale reports whether a site's merged usage is behind: its latest
+// run failed, it never succeeded, or it does not cover the day that should be synced by now.
+// That day is yesterday once the nightly sync is due and the day before until then, otherwise
+// every report opened between midnight and the sync would raise a false alarm.
+func organizationUsageExternalSiteStale(now time.Time, status OrganizationUsageExternalSiteStatus) bool {
+	if status.LastStatus != "success" || status.SyncedThrough == "" {
+		return true
+	}
+	local := now.In(organizationUsageLocation)
+	expected := organizationUsageCalendarDate(local).AddDate(0, 0, -1)
+	if local.Hour() < organizationUsageExternalSyncDueHour ||
+		(local.Hour() == organizationUsageExternalSyncDueHour && local.Minute() < organizationUsageExternalSyncDueMinute) {
+		expected = expected.AddDate(0, 0, -1)
+	}
+	return status.SyncedThrough < expected.Format("2006-01-02")
 }
 
 // organizationUsageCalendarDate returns the Asia/Shanghai calendar day of t at local midnight.

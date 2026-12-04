@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type {
   OrganizationUsageChampions,
+  OrganizationUsageExternalSiteStatus,
   OrganizationUsageOverview as OrganizationUsageOverviewData,
   OrganizationUsageRange
 } from '@/api/admin/organizationUsage'
@@ -17,6 +18,7 @@ vi.mock('vue-i18n', async () => {
     useI18n: () => ({
       t: (key: string, values?: Record<string, string>) => {
         if (key === 'admin.organizationUsage.organizations.other') return '其他'
+        if (values?.site) return `${key}:${values.site}:${values.date}`
         return values?.value ? `${key}:${values.value}` : key
       }
     })
@@ -71,9 +73,13 @@ const champions: OrganizationUsageChampions = {
   }
 }
 
-function mountOverview(overviewData = overview, rangeData = range) {
+function mountOverview(
+  overviewData = overview,
+  rangeData = range,
+  externalSites?: OrganizationUsageExternalSiteStatus[]
+) {
   return mount(OrganizationUsageOverview, {
-    props: { overview: overviewData, range: rangeData, champions }
+    props: { overview: overviewData, range: rangeData, champions, externalSites }
   })
 }
 
@@ -122,6 +128,33 @@ describe('OrganizationUsageOverview', () => {
     const wrapper = mountOverview(overview, { ...range, as_of: undefined })
 
     expect(wrapper.text()).not.toContain('admin.organizationUsage.trend.asOf')
+  })
+
+  it('shows no external site status when the report has no external sites', () => {
+    expect(mountOverview().find('[data-testid="external-site-status"]').exists()).toBe(false)
+    expect(mountOverview(overview, range, []).find('[data-testid="external-site-status"]').exists()).toBe(false)
+  })
+
+  it('states how far each external site is merged and flags only the sites that are behind', () => {
+    const wrapper = mountOverview(overview, range, [
+      { site_id: 'site-124', synced_through: '2026-08-09', last_status: 'success', stale: false },
+      { site_id: 'site-125', synced_through: '2026-08-07', last_status: 'failed', stale: true },
+      { site_id: 'site-126', synced_through: '', last_status: 'failed', stale: true }
+    ])
+    const sites = wrapper.findAll('[data-testid="external-site-status"]')
+
+    expect(sites.map((site) => site.text())).toEqual([
+      'admin.organizationUsage.externalSites.synced:site-124:2026-08-09',
+      'admin.organizationUsage.externalSites.stale:site-125:2026-08-07',
+      'admin.organizationUsage.externalSites.never:site-126:'
+    ])
+    expect(sites.map((site) => site.classes().includes('badge-warning'))).toEqual([false, true, true])
+    expect(sites.map((site) => site.attributes('title'))).toEqual([
+      undefined,
+      'admin.organizationUsage.externalSites.staleHint',
+      'admin.organizationUsage.externalSites.staleHint'
+    ])
+    expect(wrapper.text()).not.toContain('connection refused')
   })
 
   it('renders the report cutoff, metric definitions and formatted champion organizations', () => {

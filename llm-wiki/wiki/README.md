@@ -44,6 +44,11 @@ Responses 工具请求的账号切换、风控队列和用量中显示的响应�
 - 2026-10-28 从本地 `main@b3940712d7c7d6c1b7a7550fa661583363a3423f` 创建 `feature/hy/10224_merge_sub2api_218`，固定合入 `Wei-Shaw/sub2api main@5c185c5c5d4f5e409e2139806e0964ae944e03e8`（0.2.18）；不跟随其后的 upstream/main。
 - 无文本冲突，重点复核双方改动的 19 个路径；本地功能保留，重叠的 PR #8139 已由上游正式纳入，不重复应用。仅做合并，不额外修复上游 bug。审核与验证入口：`docs/upstream-sync/2026-10-28-v0.2.18/review.md`。
 
+## 多站点组织用量跨站汇总（人员同步已上线，用量汇总待 118 发版）
+
+- 118 与 124 是两套独立站点；124 的用量按日（T+1）汇总进 118 的外站日汇总表，只在组织用量报表合并展示，人员由 118 单向同步到 124。唯一设计与上线文档：`docs/features/multi-node-usage-sync-design-cn.md`。
+- 合并 SQL 与水位见 backend“管理端组织用量报表”，表与口径见 data-and-domain，页面与 Excel 水位见 frontend，受限函数与信任边界见 security-and-reliability“多站点用量与人员同步边界”，脚本、定时任务与验证见 ops“多站点用量与人员同步”。
+
 ## 受限账号运维入口
 
 - `feature/hy/10220_sub_admin_accounts` 新增子管理员权限 `admin.accounts_operator`：可全量查看 `/admin/accounts`，只能新增、测试连接、重新授权；在用户管理里给 `sub_admin` 勾选即可，可多人。子管理员造成的新增/重新授权/测试后状态变化会邮件通知固定收件人。设计与决策见 `docs/features/sub-admin-accounts-operator-design-cn.md`，运行合同见 security/backend/frontend 子管理员章节。

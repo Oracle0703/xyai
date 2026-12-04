@@ -303,5 +303,9 @@ func organizationUsageQueryParamCount(query string) int {
 }
 
 func rollupPlanArgs() []driver.Value {
-	return []driver.Value{sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg()}
+	args := make([]driver.Value, len(organizationUsageRollupPlanTokens))
+	for i := range args {
+		args[i] = sqlmock.AnyArg()
+	}
+	return args
 }

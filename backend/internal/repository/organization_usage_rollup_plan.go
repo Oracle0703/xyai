@@ -20,24 +20,31 @@ var organizationUsageRollupLocation = service.OrganizationUsageLocation()
 // organizationUsageRollupPlan splits one report range into published rollup days and raw
 // usage_logs ranges: [rollupStart, rollupEnd) minus dirtyDates reads usage_user_daily_rollups,
 // every rawStarts[i]..rawEnds[i] range reads usage_logs. The two parts never overlap.
+//
+// [extStart, extEnd) is the whole-day range read from external_usage_user_daily_rollups. It is
+// derived from the report range alone: external sites deliver closed days only, so it must not
+// follow the local watermark or organization_usage.rollup_enabled.
 type organizationUsageRollupPlan struct {
 	rollupStart string
 	rollupEnd   string
 	dirtyDates  []string
 	rawStarts   []string
 	rawEnds     []string
+	extStart    string
+	extEnd      string
 }
 
 // Template slots of organizationUsageDaysCTE. Values are always bound as parameters.
 var organizationUsageRollupPlanTokens = []string{
 	"{{rollup_start}}", "{{rollup_end}}", "{{dirty_dates}}", "{{raw_starts}}", "{{raw_ends}}",
+	"{{ext_start}}", "{{ext_end}}",
 }
 
 func (p *organizationUsageRollupPlan) bind(query string, args []any) (string, []any) {
 	if p == nil || !strings.Contains(query, organizationUsageRollupPlanTokens[0]) {
 		return query, args
 	}
-	values := []any{p.rollupStart, p.rollupEnd, pq.Array(p.dirtyDates), pq.Array(p.rawStarts), pq.Array(p.rawEnds)}
+	values := []any{p.rollupStart, p.rollupEnd, pq.Array(p.dirtyDates), pq.Array(p.rawStarts), pq.Array(p.rawEnds), p.extStart, p.extEnd}
 	for i, token := range organizationUsageRollupPlanTokens {
 		args = append(args, values[i])
 		query = strings.ReplaceAll(query, token, fmt.Sprintf("$%d", len(args)))
@@ -65,12 +72,22 @@ func buildOrganizationUsageRollupPlan(startDate, startTime, endTime time.Time, c
 		}
 	}
 
+	// Only days that end at or before endTime: the as_of day is partial and stays local-only.
+	extEnd := startDay
+	if endTime.After(startTime) {
+		if end := organizationUsageCalendarDay(endTime.In(organizationUsageRollupLocation)); end.After(startDay) {
+			extEnd = end
+		}
+	}
+
 	plan := organizationUsageRollupPlan{
 		rollupStart: startDay.Format(organizationUsageDateLayout),
 		rollupEnd:   rollupEnd.Format(organizationUsageDateLayout),
 		dirtyDates:  []string{},
 		rawStarts:   []string{},
 		rawEnds:     []string{},
+		extStart:    startDay.Format(organizationUsageDateLayout),
+		extEnd:      extEnd.Format(organizationUsageDateLayout),
 	}
 	type rawRange struct{ start, end time.Time }
 	ranges := make([]rawRange, 0, len(dirty)+1)

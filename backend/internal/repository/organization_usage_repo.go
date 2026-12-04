@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -59,6 +60,10 @@ func (r *organizationUsageRepository) Summary(ctx context.Context, params servic
 		}
 		champions = &result
 	}
+	externalSites, err := r.queryExternalSiteStatuses(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	return &service.OrganizationUsageSummaryRepositoryResult{
 		Overview:      organizationUsageOverview(organizations, params.Organization),
@@ -66,6 +71,7 @@ func (r *organizationUsageRepository) Summary(ctx context.Context, params servic
 		Champions:     *champions,
 		Items:         items,
 		Total:         total,
+		ExternalSites: externalSites,
 	}, nil
 }
 
@@ -390,14 +396,33 @@ func organizationUsageActiveUsersCTE() string {
 )`, organizationUsageOrganizationExpression("u"))
 }
 
+// organizationUsagePlatformExpr is the report platform of a usage_days row d joined to groups g
+// and accounts a. An external site row carries the platform its site computed; a local row
+// derives it from the group and account. Every platform filter and breakdown must use it.
+const organizationUsagePlatformExpr = "COALESCE(d.ext_platform, NULLIF(" + usageLogEffectivePlatformExpr + ",''), 'unknown')"
+
 // organizationUsageDaysCTE yields usage at Beijing day × user × group × account grain: days
 // published in usage_user_daily_rollups and not dirty come from the rollup; the remaining ranges
 // of the read plan are aggregated from usage_logs into the same shape. Costs stay numeric until
 // the final output so both sources sum exactly. {{...}} slots are bound by organizationUsageRollupPlan.
+//
+// The third branch adds whole days synced from external sites. Their rows are keyed by email, so
+// external_email_owner maps each normalized email to exactly one active user before the caller's
+// user filter applies: users.email is unique case-sensitively only, and joining on LOWER() alone
+// would count an external row once per case variant. This is the only place external usage
+// enters the report, so usage_rows and the department/platform breakdowns always agree.
 func organizationUsageDaysCTE(userFilter, rawBounds string) string {
-	return fmt.Sprintf(`usage_days AS (
+	return fmt.Sprintf(`external_email_owner AS (
+    SELECT DISTINCT ON (LOWER(BTRIM(u.email))) u.id AS user_id, LOWER(BTRIM(u.email)) AS normalized_email
+    FROM users u
+    WHERE u.deleted_at IS NULL
+      AND u.status = 'active'
+    ORDER BY LOWER(BTRIM(u.email)), u.id ASC
+),
+usage_days AS (
     SELECT r.bucket_date AS local_date, r.user_id, NULLIF(r.group_id, 0) AS group_id, r.account_id,
-        r.requests, r.input_tokens, r.output_tokens, r.cache_creation_tokens, r.cache_read_tokens, r.actual_cost
+        r.requests, r.input_tokens, r.output_tokens, r.cache_creation_tokens, r.cache_read_tokens, r.actual_cost,
+        NULL::text AS ext_platform
     FROM usage_user_daily_rollups r
     WHERE r.bucket_date >= {{rollup_start}}::date AND r.bucket_date < {{rollup_end}}::date
       AND r.bucket_date <> ALL({{dirty_dates}}::date[])
@@ -405,13 +430,66 @@ func organizationUsageDaysCTE(userFilter, rawBounds string) string {
     UNION ALL
     SELECT (ul.created_at AT TIME ZONE 'Asia/Shanghai')::date, ul.user_id, ul.group_id, ul.account_id,
         COUNT(*)::bigint, SUM(ul.input_tokens)::bigint, SUM(ul.output_tokens)::bigint,
-        SUM(ul.cache_creation_tokens)::bigint, SUM(ul.cache_read_tokens)::bigint, SUM(ul.actual_cost)
+        SUM(ul.cache_creation_tokens)::bigint, SUM(ul.cache_read_tokens)::bigint, SUM(ul.actual_cost),
+        NULL::text
     FROM unnest({{raw_starts}}::timestamptz[], {{raw_ends}}::timestamptz[]) AS raw_range(range_start, range_end)
     JOIN usage_logs ul ON ul.created_at >= raw_range.range_start AND ul.created_at < raw_range.range_end
     WHERE %[2]s
       AND ul.user_id %[1]s
     GROUP BY 1, 2, 3, 4
+    UNION ALL
+    SELECT e.bucket_date, o.user_id, NULL::bigint, NULL::bigint,
+        e.requests, e.input_tokens, e.output_tokens, e.cache_creation_tokens, e.cache_read_tokens, e.actual_cost,
+        COALESCE(NULLIF(e.platform, ''), 'unknown')
+    FROM external_usage_user_daily_rollups e
+    JOIN external_email_owner o ON o.normalized_email = e.user_email
+    WHERE e.bucket_date >= {{ext_start}}::date AND e.bucket_date < {{ext_end}}::date
+      AND o.user_id %[1]s
 )`, userFilter, rawBounds)
+}
+
+// queryExternalSiteStatuses reports, per external site, how far its usage has been merged and
+// whether the latest run failed. It reads through the report executor so a scoped report sees
+// the sync runs in the same snapshot as the rows it merged. The failure text stays in
+// external_usage_sync_runs: scoped leaders read this report, and the text quotes ssh and remote
+// errors that can name internal hosts and paths.
+func (r *organizationUsageRepository) queryExternalSiteStatuses(ctx context.Context) ([]service.OrganizationUsageExternalSiteStatus, error) {
+	rows, err := r.executor().QueryContext(ctx, `SELECT s.site_id,
+    COALESCE((SELECT MAX(ok.window_end)::text FROM external_usage_sync_runs ok
+              WHERE ok.site_id = s.site_id AND ok.status = 'success'), ''),
+    (SELECT MAX(COALESCE(ok.finished_at, ok.started_at)) FROM external_usage_sync_runs ok
+     WHERE ok.site_id = s.site_id AND ok.status = 'success'),
+    latest.status
+FROM (SELECT DISTINCT site_id FROM external_usage_sync_runs) s
+JOIN LATERAL (
+    SELECT run.status
+    FROM external_usage_sync_runs run
+    WHERE run.site_id = s.site_id
+    ORDER BY run.started_at DESC, run.id DESC
+    LIMIT 1
+) latest ON TRUE
+ORDER BY s.site_id`)
+	if err != nil {
+		return nil, fmt.Errorf("query external usage site statuses: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var result []service.OrganizationUsageExternalSiteStatus
+	for rows.Next() {
+		var item service.OrganizationUsageExternalSiteStatus
+		var lastSyncAt sql.NullTime
+		if err := rows.Scan(&item.SiteID, &item.SyncedThrough, &lastSyncAt, &item.LastStatus); err != nil {
+			return nil, fmt.Errorf("scan external usage site status: %w", err)
+		}
+		if lastSyncAt.Valid {
+			item.LastSyncAt = lastSyncAt.Time.UTC().Format(time.RFC3339)
+		}
+		result = append(result, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate external usage site statuses: %w", err)
+	}
+	return result, nil
 }
 
 var organizationUsageRowsCTE = organizationUsageDaysCTE("IN (SELECT user_id FROM active_users)", "ul.created_at >= $1 AND ul.created_at < $2") + `,

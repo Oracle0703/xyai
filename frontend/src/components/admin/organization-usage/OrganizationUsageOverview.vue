@@ -21,6 +21,13 @@
         <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-500 dark:text-dark-400">
           <span>{{ range.start_date }} - {{ range.end_date }}</span>
           <span v-if="asOfLabel">{{ asOfLabel }}</span>
+          <span
+            v-for="site in externalSiteLabels"
+            :key="site.id"
+            :class="site.stale ? 'badge badge-warning' : undefined"
+            :title="site.hint"
+            data-testid="external-site-status"
+          >{{ site.text }}</span>
           <span v-if="attribution">{{ attribution }}</span>
         </div>
       </div>
@@ -61,6 +68,7 @@ import { useI18n } from 'vue-i18n'
 
 import type {
   OrganizationUsageChampions,
+  OrganizationUsageExternalSiteStatus,
   OrganizationUsageOverview,
   OrganizationUsageRange
 } from '@/api/admin/organizationUsage'
@@ -75,6 +83,7 @@ const props = defineProps<{
   champions: OrganizationUsageChampions
   range: OrganizationUsageRange
   attribution?: string
+  externalSites?: OrganizationUsageExternalSiteStatus[]
 }>()
 
 const { t } = useI18n()
@@ -83,6 +92,22 @@ const asOfLabel = computed(() => {
   if (!props.range.as_of) return ''
   return t('admin.organizationUsage.trend.asOf', { value: formatDateTime(props.range.as_of) || '-' })
 })
+
+// The cutoff above is this site's. Each external site is merged a day behind, so it gets its own.
+const externalSiteLabels = computed(() => (props.externalSites ?? []).map((site) => {
+  const values = { site: site.site_id, date: site.synced_through }
+  if (!site.stale) {
+    return { id: site.site_id, stale: false, hint: undefined, text: t('admin.organizationUsage.externalSites.synced', values) }
+  }
+  return {
+    id: site.site_id,
+    stale: true,
+    hint: t('admin.organizationUsage.externalSites.staleHint'),
+    text: site.synced_through
+      ? t('admin.organizationUsage.externalSites.stale', values)
+      : t('admin.organizationUsage.externalSites.never', values)
+  }
+}))
 
 const overviewMetrics = computed(() => [
   {

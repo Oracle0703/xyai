@@ -179,6 +179,18 @@ function championRow(label: string, champion: OrganizationUsagePeriod | null): u
   ]
 }
 
+// "数据截至" is this site's cutoff. External sites are merged a day behind, and a reader of the
+// file has no page to check, so every site states its own cutoff and whether it is behind.
+function externalSiteRows(summary: OrganizationUsageSummaryResponse): unknown[][] {
+  const sites = summary.external_sites ?? []
+  if (sites.length === 0) return []
+  const cells = sites.map((site) => {
+    if (!site.synced_through) return `${site.site_id}: 尚未汇总成功`
+    return `${site.site_id}: ${site.synced_through}（${site.stale ? '延迟或失败，可能缺少最新日期' : 'T+1'}）`
+  })
+  return [['外站汇总截至', cells.join('；')]]
+}
+
 function buildOverviewRows(summary: OrganizationUsageSummaryResponse): unknown[][] {
   const { overview, champions, range } = summary
   return [
@@ -187,6 +199,7 @@ function buildOverviewRows(summary: OrganizationUsageSummaryResponse): unknown[]
     ['生成时间', new Date().toISOString()],
     ['统计时区', 'Asia/Shanghai'],
     ['数据截至', range.as_of ?? ''],
+    ...externalSiteRows(summary),
     ['归属口径', '当前启用成员及当前部门归属'],
     ['筛选组织', !summary.applied_filters || summary.applied_filters.organization === 'all' ? '全部可见组织' : formatOrganizationUsageOrganization(summary.applied_filters.organization)],
     ['筛选部门', summary.applied_filters?.department_id === 'unassigned' ? '未分配' : summary.departments?.find(item => String(item.department_id) === summary.applied_filters?.department_id)?.department_name ?? '全部可见部门'],

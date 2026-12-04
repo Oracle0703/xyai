@@ -320,3 +320,58 @@ func TestOrganizationUsageServiceTrend_RejectsInvalidGranularity(t *testing.T) {
 	require.ErrorAs(t, err, &validationErr)
 	require.Zero(t, repo.trendCalls)
 }
+
+type organizationUsageExternalSitesStub struct {
+	organizationUsageRepositoryStub
+	sites []OrganizationUsageExternalSiteStatus
+}
+
+func (s *organizationUsageExternalSitesStub) Summary(ctx context.Context, params OrganizationUsageSummaryRepositoryParams) (*OrganizationUsageSummaryRepositoryResult, error) {
+	result, err := s.organizationUsageRepositoryStub.Summary(ctx, params)
+	if err == nil {
+		result.ExternalSites = append([]OrganizationUsageExternalSiteStatus(nil), s.sites...)
+	}
+	return result, err
+}
+
+// The nightly sync runs at 01:00 Asia/Shanghai. Before it is due, a site that covers the day
+// before yesterday is on schedule; reporting it stale would raise an alarm on every report
+// opened right after midnight.
+func TestOrganizationUsageExternalSiteStale_ExpectsYesterdayOnlyOnceSyncIsDue(t *testing.T) {
+	shanghai := func(clock string) time.Time {
+		parsed, err := time.ParseInLocation("2006-01-02 15:04", "2026-12-04 "+clock, organizationUsageLocation)
+		require.NoError(t, err)
+		return parsed.UTC()
+	}
+	ok := func(syncedThrough string) OrganizationUsageExternalSiteStatus {
+		return OrganizationUsageExternalSiteStatus{SiteID: "site-124", SyncedThrough: syncedThrough, LastStatus: "success"}
+	}
+
+	require.False(t, organizationUsageExternalSiteStale(shanghai("00:30"), ok("2026-12-02")), "before the sync is due the day before yesterday is enough")
+	require.False(t, organizationUsageExternalSiteStale(shanghai("01:29"), ok("2026-12-02")))
+	require.True(t, organizationUsageExternalSiteStale(shanghai("01:30"), ok("2026-12-02")), "once due, yesterday must be covered")
+	require.False(t, organizationUsageExternalSiteStale(shanghai("01:30"), ok("2026-12-03")))
+	require.False(t, organizationUsageExternalSiteStale(shanghai("23:59"), ok("2026-12-03")))
+	require.True(t, organizationUsageExternalSiteStale(shanghai("00:30"), ok("2026-12-01")), "two missed days are stale at any hour")
+
+	require.True(t, organizationUsageExternalSiteStale(shanghai("12:00"), ok("")), "never synced")
+	failed := ok("2026-12-03")
+	failed.LastStatus = "failed"
+	require.True(t, organizationUsageExternalSiteStale(shanghai("12:00"), failed), "latest run failed even though coverage is current")
+}
+
+func TestOrganizationUsageServiceSummary_MarksExternalSitesStaleFromServerClock(t *testing.T) {
+	repo := &organizationUsageExternalSitesStub{sites: []OrganizationUsageExternalSiteStatus{
+		{SiteID: "site-124", SyncedThrough: "2026-12-03", LastStatus: "success"},
+		{SiteID: "site-125", SyncedThrough: "2026-12-01", LastStatus: "success"},
+	}}
+	svc := NewOrganizationUsageService(repo)
+	svc.now = func() time.Time { return time.Date(2026, 12, 4, 2, 0, 0, 0, time.UTC) } // 10:00 Shanghai
+
+	got, err := svc.Summary(context.Background(), OrganizationUsageSummaryQuery{StartDate: "2026-12-01", EndDate: "2026-12-04"})
+	require.NoError(t, err)
+	require.Equal(t, []OrganizationUsageExternalSiteStatus{
+		{SiteID: "site-124", SyncedThrough: "2026-12-03", LastStatus: "success", Stale: false},
+		{SiteID: "site-125", SyncedThrough: "2026-12-01", LastStatus: "success", Stale: true},
+	}, got.ExternalSites)
+}

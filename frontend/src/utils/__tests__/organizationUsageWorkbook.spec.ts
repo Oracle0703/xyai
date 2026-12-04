@@ -157,6 +157,29 @@ describe('organization usage workbook', () => {
     ])
   })
 
+  it('states each external site cutoff right below the report cutoff, and only when there is one', () => {
+    const overviewLabels = (summary: OrganizationUsageSummaryResponse) =>
+      rows(roundTrip(buildOrganizationUsageWorkbook({ summary, periods: { day: [], week: [], month: [] } })), '报表概览')
+
+    expect(overviewLabels(emptySummary).some((row) => row[0] === '外站汇总截至')).toBe(false)
+    expect(overviewLabels({ ...emptySummary, external_sites: [] }).some((row) => row[0] === '外站汇总截至')).toBe(false)
+
+    const merged = overviewLabels({
+      ...emptySummary,
+      range: { ...emptySummary.range, as_of: '2026-07-10T02:00:00Z' },
+      external_sites: [
+        { site_id: 'site-124', synced_through: '2026-07-09', last_status: 'success', stale: false },
+        { site_id: 'site-125', synced_through: '2026-07-06', last_status: 'failed', stale: true },
+        { site_id: 'site-126', synced_through: '', last_status: 'failed', stale: true }
+      ]
+    })
+    const cutoff = merged.findIndex((row) => row[0] === '数据截至')
+    expect(merged[cutoff + 1]).toEqual([
+      '外站汇总截至',
+      'site-124: 2026-07-09（T+1）；site-125: 2026-07-06（延迟或失败，可能缺少最新日期）；site-126: 尚未汇总成功'
+    ])
+  })
+
   it('uses display names and headcount labels across every workbook organization column', () => {
     const xunyouPeriod = period({ organization: 'xunyou' })
     const wsdashiPeriod = period({ organization: 'wsdashi.com' })
