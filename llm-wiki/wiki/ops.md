@@ -574,7 +574,7 @@ Windows 没有 make 时, 直接运行 Makefile 内对应原始命令。
 
 ## 多站点用量与人员同步（118 ⇄ 外站）
 
-设计、上线顺序与回滚唯一入口：`docs/features/multi-node-usage-sync-design-cn.md`。状态（2026-12-04）：124 权限治理与人员同步已上线（`apply`，118 每 10 分钟）；124 的用量导出一侧已装好；118 的用量同步定时任务与历史回刷要等 118 发版带上 migration 266 之后再开，进度以设计文档 §10 为准。
+设计、上线顺序与回滚唯一入口：`docs/features/multi-node-usage-sync-design-cn.md`。状态（2026-12-04）：全部上线。124 权限治理与人员同步（`apply`，118 每 10 分钟）；118 已发版带上 migration 266，用量同步每日 01:00，`2026-12-02` 起的历史已回刷并与 124 对平。未做的验收项与待办以设计文档 §10 为准。
 
 - 脚本在 `tools/multi-site-sync/`，两站都装在 root 所有的 `/opt/xyai-multi-site-sync/`（仓库安装副本，不在服务器上直接改）。不要装进 `/opt/sub2api`：118 那里是必须保持干净的发布工作树，且应用目录归应用用户所有，强制命令脚本放进去应用用户就能替换。只依赖 Python 3.8 标准库、`psql`、`ssh`；用法、配置键与退出码写在各文件头。
 - 118 侧：运行用户 `xyai-sync`（无登录 shell，主目录 `/var/lib/xyai-multi-site-sync` 放告警状态、进程锁、`known_hosts`），数据库角色 `multi_site_sync`（`users` 六列只读，外加两张外站表）。`/etc/cron.d/xyai-multi-site-sync`：`sync_users.py` 每 10 分钟（错开到 5 分）并在 01:00 先兜底跑一次，`sync_external_usage.py` 每日 01:00 紧随其后；二者共用 `sync_common.py`。日志 `/var/log/xyai-multi-site-sync/{users,usage}.log`（logrotate 按周）。配置 `multi-site-sync.json`（示例 `config.example.json`，`root:xyai-sync` 0640）；数据库与 SMTP 密码放 `PGPASSFILE`、`smtp_password_file`，不进配置文件。告警发给配置里的 `alert.to`。
@@ -673,6 +673,8 @@ Prompt Audit 是数据库运行时设置, 不在 YAML 中新增独立配置组:
 修改配置要同步代码默认值, 示例配置, 校验逻辑和文档。
 
 ## 部署入口
+
+- 2026-12-04，118 的 `/opt/sub2api` 从 main `2dca63e95`（0.2.26）快进部署至 `a75736f04`（0.2.27 与多站点组织用量汇总）。先拉取并构建到 `backend/bin/server.next`，确认后再改名替换并只重启 sub2api（约 6 秒恢复），旧程序留在 `backend/bin/server.prev`。migration 266 自动执行；内外网健康检查、线上资源与构建产物一致、运行中二进制与磁盘一致、PostgreSQL/Redis/Nginx PID 未变、启动日志无报错。
 
 - 2026-10-26，118 的 `/opt/sub2api` 已从 main `777960134` 快进部署至 `25bedc620`，包含子管理员账号操作员与额度展示增量。前后端构建、内外网健康检查、Token Analysis/账号/额度页面资源一致性通过；仅重启 sub2api，Redis/PostgreSQL/Nginx 的 PID 与启动时间未变，无手工 SQL 或生产业务写操作。本轮无新增 migration；原记录已移出仓库（最后存在于 `26f6363af`）。
 
