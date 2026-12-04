@@ -2,6 +2,7 @@
 
 ## Antigravity 思考摘要与 OpenAI 传输冷却
 
+- `gateway.retry_after_max_seconds` 默认 `300`：下发给客户端的 `Retry-After` 秒数上限，非正数回退默认值。上游或账号池给出的恢复时间可能长达数小时，客户端按原值冷却会长时间挂起。
 - `gateway.antigravity_gemini_omit_include_thoughts` 默认 `false`，也可由 `GATEWAY_ANTIGRAVITY_GEMINI_OMIT_INCLUDE_THOUGHTS` 设置。启用时，Antigravity 的 Gemini Chat Completions / Responses 流省略显式摘要请求，由上游决定是否输出；无数据的思考阶段仍受流空闲超时约束。
 - OpenAI 连接不可达的账号冷却为 30 秒，代理凭据被拒绝为 10 分钟。已有的禁用传输冷却开关覆盖两类。OpenCode 出站 User-Agent 的默认版本为 `1.19.6`，可用 `OPENCODE_USER_AGENT_VERSION` 覆盖。
 

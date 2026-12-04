@@ -95,6 +95,7 @@
 | 健康检查 | `/health` 返回 200。 |
 | 日志检查 | 不应出现 Redis 3 Lua 错误、误分类 429、大量空 200 响应。 |
 | 后端三种 tag 全量 | `cd backend && go test -p 1 -count=1 ./...`、`-tags=unit`、`-tags=integration` 各跑一次；CI 单测门禁是 `-tags=unit`，默认 tag 跑不到 unit 专属用例（0.1.170 起三者分列记录） |
+| unit tag 编译 | 解决冲突后先跑 `go vet -tags=unit ./...`。带 `//go:build unit` 的本地测试在默认 tag 下不参与编译，`go build ./...` 通过不代表门禁可编译（0.2.27：本地测试仍调用被上游取代的函数） |
 | 增量 lint | `golangci-lint run --new-from-rev=<第一父> ./...` 必须 0 issues。2026-11-08 起全量 lint 为 0（TD-004 关闭），合并后还要跑一次全量（加 `--max-same-issues=0 --max-issues-per-linter=0`）；上游代码带入的新问题记入 review.md，合并后另开 chore 修，不在合并分支改上游代码（0.1.153 起）。golangci-lint 必须用不低于仓库 Go 版本构建的二进制，旧版会报不兼容或 `no go files to analyze`，此时不能记为 0 issues（0.1.170、0.2.4） |
 | 生成一致性 | `go generate ./ent` 与 `go generate ./cmd/server` 各跑两次，第二次无漂移（比对 `wire_gen.go` 哈希）；Wire 工具临时写入 `go.sum` 的 checksum（如 `github.com/google/subcommands`）要还原（0.1.135、0.1.156、0.2.6、0.2.15、0.2.17） |
 | 嵌入式构建 | 前端 `pnpm run build` 成功之后再 `go build -tags embed -trimpath ./cmd/server`，确保嵌入的是本轮 dist（0.1.153、0.1.156） |
@@ -139,6 +140,7 @@
 | 新网关入口 | 上游新增的路由（含根级别名）必须经过 `RequestArchive -> RequestIntercept`；Responses path guard 必须位于 `RequestIntercept` 之前（`guardResponsesSubpath(requestIntercept)`），否则 Gemini wildcard 等路由会短路 guard（0.1.170、0.1.171、0.1.173、0.1.176 根级 `/x_search`、0.2.7 Seedance）。当前根级路由统一走 `rootRoute` helper |
 | 新管理路由 | 上游新增 `/api/v1/admin/**` 路由时，对照 `backend/internal/service/admin_permission.go` 做显式授权决策；保持子管理员默认拒绝也是有效结论，扩权需独立产品/安全决策（0.1.161 Ops ingress/auth-cache 路由） |
 | 防递归签名头 | 上游重构审核/安全链路时，确认 `X-Sub2API-Prompt-Risk-Judge` 仍传给本地 legacy moderation（0.1.160） |
+| 上游改动内容审核的调用时机 | 本地 Prompt Risk 在 `ContentModerationService.Check` 内。上游推迟、跳过或拆分 `Check` 时，按入口逐条对照（HTTP 选号前/选号后、WS 首轮/后续轮）Prompt Risk 是否仍符合 `docs/features/codex-prompt-risk-filter-design-cn.md` §5.1；各入口结果不一致即为待处理项，取舍由用户决定并写回设计文档（0.2.27 排除账户） |
 | 新认证链复用管理路由 | 上游新增能进入 `/api/v1/admin/**` 的认证方式（受限密钥 0.2.19、管理 MCP 内部分发 0.2.20）必须注入 `service.WithDepartmentActor(已认证用户)`，否则本地订阅接口 fail-closed 返回部门范围拒绝；上游测试多用 nil departments，测不出来，要看生产 Wire 接线。受限判断用 `adminaccess.RestrictedFromContext`，不要用 `FromContext`（0.2.20 起全权密钥也带 Principal） |
 
 ### 范围与失败归属

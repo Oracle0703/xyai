@@ -2421,3 +2421,14 @@ git log --oneline d515c3045ce8..eb2b8632ded6
 | 冲突 | 后端 config.go、content_moderation_repo_test.go、content_moderation.go、openai_gateway_responses_chat_fallback.go，前端 AccountsView.vue、RiskControlView.vue；完整路径见本轮审核 |
 | 处理 | 保留大请求默认值、Prompt Risk 和受限角色边界。采用上游队列、工具请求账号切换、代理计数与图片安全命中展示 |
 | 验证 | Go 三套全量、隔离 PG/Redis 和安全审计、前端 3837 项、增量/全量 Go lint、构建与回环健康检查通过。Windows 平台的两项原生权限验证和已有 tidy 差异见[本轮审核](2026-11-28-v0.2.26/review.md) |
+
+## 2026-12-03 · 0.2.27
+
+| 项目 | 记录 |
+| --- | --- |
+| 工作分支与第一父 | `feature/hy/10243_merge_sub2api_227`，本地 `main@e777ad2cb9c4d049a7b14b9f0cc2204df15ba775`。解决与验证在临时工作区的 `feature/hy/10244_merge_sub2api_227` 完成后逐树迁回 |
+| 上游分支与提交 | `Wei-Shaw/sub2api main@4f41f253f4422753ce7ba16f7ad7ab5d0bdf05e5`（tag `v0.2.27`） |
+| 合并提交 | 提交前待审核，保留 MERGE_HEAD |
+| 冲突 | 后端 content_moderation_handler.go、openai_gateway_handler.go、coordinator_legacy.go、prompt_types.go、content_moderation.go、content_moderation_runtime_cache_test.go、openai_gateway_forward.go，前端 RiskControlView.vue；完整路径见本轮审核 |
+| 处理 | 保留 Prompt Risk 接口与面板、judge 回环头、Token Analysis 传输标记。采用上游排除账户、`Retry-After` 下发、连接重置重放和 `agent` 独立上下文归一化；排除账户同时豁免 Prompt Risk（本轮合并裁决），本地 `agent/browser_tabs` 分支与 `copyFailoverRetryAfter` 由上游取代 |
+| 验证 | Go 三套 tag 全量、增量与全量 Go lint、前端 3855 项、ESLint、类型检查、生产与 embed 构建通过。本机无 Docker，仓储数据库用例被跳过，独立 PostgreSQL / Redis 与启动健康检查未执行，见[本轮审核](2026-12-03-v0.2.27/review.md) |

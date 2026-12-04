@@ -1,6 +1,6 @@
 # Codex Prompt 风险过滤器设计（网关侧前置审查）
 
-更新：2026-11-04。状态：**已实现并在 main（`26f6363af`）中；默认关闭（`enabled=false`、`mode=observe`）。LLM 语义复核（judge）已实现，默认关闭；HTTP 回环防护已补强（§6.3）。生产是否已开启以生产 settings 为准，本文不记录。**
+更新：2026-12-03（0.2.27 上游同步：排除账户同时豁免 prompt-risk，见 §2、§5.1）。状态：**已实现并在 main（`26f6363af`）中；默认关闭（`enabled=false`、`mode=observe`）。LLM 语义复核（judge）已实现，默认关闭；HTTP 回环防护已补强（§6.3）。生产是否已开启以生产 settings 为准，本文不记录。**
 
 本文是 Codex Prompt 风险过滤器（含 LLM 语义复核 judge）的唯一文档，包含需求、规则、配置合同、代码位置、易错点和验证方式。设计审核、实现审核和 judge 上线前审查的结论都已写入正文；审核原文与证据目录已移出仓库，最后存在于提交 `26f6363af`（可用 `git show 26f6363af:docs/reviews/codex-prompt-risk-filter-design-audit-cn.md`、`…/codex-prompt-risk-filter-implementation-audit-cn.md`、`…/prompt-risk-judge-release-review-cn.md` 查看）。
 
@@ -30,6 +30,7 @@
 | 失败语义 | 只支持 fail-open | 功能默认 off/observe，保护对象是共享账号可用性；fail-closed 会因一处配置错误拦死整组流量 |
 | 副作用 | prompt-risk 不触发自动封禁、不发邮件 | 封禁针对用户账号，合法队友不应被封 |
 | 中风险通知 | 只记 `prompt_risk_observe` 日志，看板可见，不通知终端用户 | 成功响应没有干净的内联通道，注入文字会污染正文 |
+| 排除账户 | 内容审核的排除账户（`content_moderation_config.excluded_account_ids`，上游 0.2.27）同时豁免 prompt-risk | 本轮合并裁决采用上游语义：排除账户由管理员逐个指定，prompt-risk 要保护的是共享 OAuth 账号；也使 HTTP 与 WS 后续轮结果一致（§5.1） |
 
 已否决：
 - 已否决：单个关键词直接判高危、两个中风险词即升级。原因：`vpn`+`tunnel`、`proxy`+`payload` 等常见双用途词对会被误拦（设计审核 P0-2 复现的场景）。
@@ -122,9 +123,20 @@
 
 1. `loadRuntimeSnapshot` 取运行时快照；失败则整条放行（`content_moderation.skip_config_load_failed`）。
 2. `risk_control_enabled` 为 false → 放行（总闸）。
-3. **`evaluatePromptRiskStage`**：返回非 nil 决策即短路返回（block）；observe 只异步落日志后继续。
-4. 网络安全策略用户白名单（`cyber_policy_user_allowlist`，`riskControlLogOnly`）的 defer 在此之后才注册。
-5. 既有内容审核（`content_moderation_config` 的 mode/分组/模型范围、关键词、OpenAI/TypeSafe 引擎）。
+3. 输入带已选账户（`AccountID>0`）且命中排除账户 → 整条放行，prompt-risk 不评估、不落日志。
+4. **`evaluatePromptRiskStage`**：返回非 nil 决策即短路返回（block）；observe 只异步落日志后继续。
+5. 网络安全策略用户白名单（`cyber_policy_user_allowlist`，`riskControlLogOnly`）的 defer 在此之后才注册。
+6. 既有内容审核（`content_moderation_config` 的 mode/分组/模型范围、关键词、OpenAI/TypeSafe 引擎）。
+
+`Check` 何时拿得到账户由上游的推迟机制决定（`handler/content_moderation_account_gate.go`、`service/content_moderation_accounts.go`，本地不改）：
+
+| 场景 | `Check` 调用时机 | prompt-risk |
+| --- | --- | --- |
+| 未配置排除账户，或 `ShouldDeferForAccountExclusion` 为 false（内容审核关闭、`mode=off`、分组或模型不在内容审核范围） | 选号前，`AccountID=0` | 照常评估，不识别排除账户 |
+| 配置了排除账户且请求在内容审核范围内 | 推迟到选号后（`checkSelectedAccountModeration`）；选中排除账户时不调用 `Check` | 排除账户豁免；普通账户在选号后评估，同一请求切换到其他普通账户时复用首次结果 |
+| WS 后续轮（账户已绑定） | 当轮，`AccountID` 为绑定账户 | 排除账户豁免，其余照常 |
+
+推迟后 prompt-risk（含 judge 调用）发生在账户已选定之后：拦截时选号取得的账号槽位由上游闸门释放，已计入的 RPM 与预占额度不回滚（上游 0.2.27 发布说明）。
 
 `evaluatePromptRiskStage` 内部：judge 回环头校验（§6.3）→ `enabled` 且 `mode≠off` → `includesGroup`（`all_groups` 或 `group_ids` 含本请求分组；无分组请求不生效）→ 抽取（§4.4）→ `EvaluatePromptRisk` → 按动作处理（§5.3）。
 
@@ -269,6 +281,7 @@ judge 若指向本网关，复核请求体含原文关键词，会再次进入 p
 | `backend/internal/handler/admin/content_moderation_handler.go` | `GetPromptRisk`、`UpdatePromptRisk`、`TestPromptRisk` |
 | `backend/internal/server/routes/admin.go` | `registerContentModerationRoutes` |
 | `backend/internal/handler/content_moderation_helper.go`、`security_audit_helper.go` | 构造审核输入，复制 `X-Sub2API-Prompt-Risk-Judge` 头 |
+| `backend/internal/handler/content_moderation_account_gate.go`、`backend/internal/service/content_moderation_accounts.go` | 上游排除账户：`deferAccountModerationIfNeeded`、`checkSelectedAccountModeration`、`ShouldDeferForAccountExclusion`、`IsAccountExcluded`（决定 `Check` 的调用时机，§5.1） |
 | `backend/internal/securityaudit/coordinator.go`、`coordinator_legacy.go` | `Coordinator.Check`、`prioritize`、`LegacyModerationAdapter` |
 | `backend/internal/service/request_intercept_rules.go` | `RequestInterceptMatchWord`、`requestInterceptKeywordMatches`、`requestInterceptTextForRule` |
 | `backend/internal/server/middleware/request_intercept.go` | 中间件与独立抽取器 `extractRequestInterceptText` |
@@ -292,11 +305,12 @@ judge 若指向本网关，复核请求体含原文关键词，会再次进入 p
 15. **测试器不套豁免、不调 judge。** 依据：judge 上线前审查指出测试器结论与真实请求不一致会误导灰度（P2），现以 `scope=keyword_rules_only` 明示。
 16. **request_intercept 与 prompt-risk 的抽取器仍是两套。** 改其中一边的抽取逻辑时，检查另一边对同一 Codex 请求的取值；只有匹配器和包裹剥离是共享的。
 17. **冷启动时旧内容审核配置损坏会连带关闭 prompt-risk**（§5.2）。排查"prompt-risk 不生效"时先看 `content_moderation.skip_config_load_failed` 日志。
+18. **排除账户豁免 prompt-risk，但只在 `Check` 拿得到账户时生效**（§5.1）。`Check` 里排除账户判断必须在 `evaluatePromptRiskStage` 之前。依据：0.2.27 合并时二者顺序相反，探针复现同一 prompt 走 HTTP 选中排除账户放行、走 WS 后续轮却被拦截（`TestPromptRiskFollowsExcludedAccountGate`、`TestExcludedAccountAlsoExemptsPromptRisk`）。prompt-risk 分组范围大于内容审核范围时，范围外的分组不推迟，排除账户对它们不起作用；要让某账户完全不受 prompt-risk 影响，其所在分组须同时在内容审核范围内。给共享 OAuth 账号配排除等于同时关掉它的 prompt-risk 保护。
 
 ## 12. 已知局限、后续与非目标
 
 - **账号池隔离（已知残留风险，最重要的后续项）**：豁免与 judge 降级放行的合法高风险流量仍走同一批共享 OAuth 账号，仍可能触发 OpenAI 滥用分类器。后续应把安全/网络团队的合法高风险工作路由到独立上游账号池，并按上游 `policy_violation` 错误对账号自动降权或摘除。
-- **账号级精确作用域**：目前以 group 级 opt-in 近似；同一分组混用 OAuth 与 API Key 账号时，需要把检查下沉到账号选择之后，或用分组绑定的账号池元数据判断。
+- **账号级精确作用域**：仍以 group 级 opt-in 为主。0.2.27 起可用内容审核的排除账户按账户豁免（§5.1），覆盖"同一分组混用 OAuth 与 API Key 账号"的常见情况；剩余缺口是 prompt-risk 单独生效（内容审核不在范围）时不推迟到选号后，排除账户不起作用。
 - **抽取器统一**：把 request_intercept 与 prompt-risk 的文本抽取收敛成一个参数化 helper，并用同一组 Codex/Chat/Gemini fixture 断言两边结果一致。暂缓原因：两边都已收敛到"最新一轮"口径，命中文本基本一致；request_intercept 抽取器在中间件热路径，重构回归风险大于收益。
 - **结构化 reasons**：`category_scores` 只能存 `map[string]float64`，完整 `PromptRiskReason` 结构要新增 `metadata` 类 JSONB 列（需 migration）。
 - **管理员通知**：高危/中危的管理员邮件，需要先定收件人、模板、幂等与失败记录。
@@ -312,7 +326,7 @@ cd backend
 # CI 单测门禁使用 unit 标签
 go test -tags=unit -count=1 ./internal/service -run 'PromptRisk|ExtractPromptRiskInput|RecordPreBlockSyncMetric_PromptRisk|ContentModerationRuntimeSnapshot|RiskControlAllowlistSurvives'
 go test -tags=unit -count=1 ./internal/repository -run 'ContentModerationLogWhere'
-go test -tags=unit -count=1 ./internal/handler -run 'PromptRiskJudgeHeader'
+go test -tags=unit -count=1 ./internal/handler -run 'PromptRiskJudgeHeader|PromptRiskFollowsExcludedAccountGate'
 cd ../frontend && pnpm run typecheck
 ```
 
@@ -323,14 +337,16 @@ cd ../frontend && pnpm run typecheck
 | `prompt_risk_test.go` | 误杀集/中/高分类、两个中风险不升级、observe 收敛、豁免封顶、去重、分数不溢出、`includesGroup`、`Validate`、`validateRaw` 拒非法枚举与放行空值、词边界、`prompt_risk_block` 计入 blocked |
 | `prompt_risk_input_test.go` | Codex 包裹剥离、工具输出不算用户意图、newest 只取最新一轮、full 扫全部 user turn、历史高危不复触发、同轮多 item |
 | `prompt_risk_judge_test.go` | payload/解析、normalize、`validateRaw`、成功/非 2xx/超时/坏 JSON/超大响应/并发满均 fail-open、URL 白名单、融合降级与保持拦截、豁免短路、context 标记、回环头发送与入站跳过、judge 关闭时忽略回环头、key 掩码与沿用 |
-| `content_moderation_runtime_cache_test.go`、`content_moderation_merge_contract_test.go` | 快照缓存、保存后立即生效、刷新失败保留旧快照与退避、白名单跨更新保留 |
+| `content_moderation_runtime_cache_test.go`、`content_moderation_merge_contract_test.go` | 快照缓存、保存后立即生效、刷新失败保留旧快照与退避、白名单跨更新保留、排除账户先于 prompt-risk（`TestExcludedAccountAlsoExemptsPromptRisk`） |
 | `repository/content_moderation_repo_test.go` | `TestBuildContentModerationLogWhere_PassExcludesObserve` |
 | `handler/content_moderation_helper_test.go`、`security_audit_helper_test.go` | 回环头复制进审核输入 |
+| `handler/prompt_risk_excluded_account_test.go` | 排除账户与 prompt-risk 的入口合同：选号前拦截、推迟后排除账户放行与普通账户拦截、WS 后续轮一致、内容审核范围外不推迟 |
 
 尚无自动化覆盖：真实 HTTP 回环端到端（judge 指向本网关）、冷启动时旧配置损坏的行为、前端面板组件测试（仓库无对应 harness，沿用 typecheck）。
 
 ### 13.3 最近结果
 
+- 2026-12-03（本机，0.2.27 合并分支 `feature/hy/10243_merge_sub2api_227`，提交前）：§13.1 三条 Go 命令全部 `ok`；后端 `-tags=unit` 与默认 tag 全量通过。
 - 2026-11-04（本机，HEAD `26f6363af`）：§13.1 三条 Go 命令全部 `ok`。前端 typecheck 本次未跑。
 - 2026-06-26（judge 上线前审查，分支 `feature/hy/0621_敏感词过滤`）：定向 Go 单测、`vue-tsc --noEmit`、前端 build 通过；`./internal/service` 全包在本机 180 秒超时，未作为通过证据。
 
