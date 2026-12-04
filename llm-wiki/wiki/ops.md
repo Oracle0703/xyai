@@ -675,6 +675,7 @@ Prompt Audit 是数据库运行时设置, 不在 YAML 中新增独立配置组:
 ## 部署入口
 
 - 2026-12-04，118 的 `/opt/sub2api` 从 main `2dca63e95`（0.2.26）快进部署至 `a75736f04`（0.2.27 与多站点组织用量汇总）。先拉取并构建到 `backend/bin/server.next`，确认后再改名替换并只重启 sub2api（约 6 秒恢复），旧程序留在 `backend/bin/server.prev`。migration 266 自动执行；内外网健康检查、线上资源与构建产物一致、运行中二进制与磁盘一致、PostgreSQL/Redis/Nginx PID 未变、启动日志无报错。
+- **双站发版约束（118 升级后须同步迁移至 124）**：124 为轻量运行节点（无 `.git` 源码，无 Go/Node/pnpm，仅含 `/opt/sub2api/backend/{bin,config,data,resources}`）。每次 118 源码构建并验完后，须将同一份 `-tags embed` 二进制 `/opt/sub2api/backend/bin/server` 及有变更的 `backend/resources/model-pricing/model_prices_and_context_window.json`、`backend/config/request_intercept_rules.yaml` 同步分发到 124，核对 SHA-256 一致、留存 `bin/server.prev` 并**仅重启 124 `sub2api`**（不重启 PG/Redis、不手工执行 SQL；所有 `backend/migrations/*.sql` 已通过 `//go:embed *.sql` 内嵌于 `bin/server`，启动即自动执行新迁移，含重迁移的大版本升级前先 `pg_dump` 备份；无需双机锁步）。2026-12-04 已按该流程将 `a75736f04`（0.2.27）同包同步至 124，migration 266 自动执行、健康与线上请求正常。
 
 - 2026-10-26，118 的 `/opt/sub2api` 已从 main `777960134` 快进部署至 `25bedc620`，包含子管理员账号操作员与额度展示增量。前后端构建、内外网健康检查、Token Analysis/账号/额度页面资源一致性通过；仅重启 sub2api，Redis/PostgreSQL/Nginx 的 PID 与启动时间未变，无手工 SQL 或生产业务写操作。本轮无新增 migration；原记录已移出仓库（最后存在于 `26f6363af`）。
 

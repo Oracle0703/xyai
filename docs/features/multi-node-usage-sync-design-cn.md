@@ -454,7 +454,14 @@ flowchart LR
 - **124**：`export_usage_daily.sh`、`apply_user_sync.sh` 与 `site.conf`（示例 `tools/multi-site-sync/remote/site.conf.example`）同放安装目录，root 所有；`site.conf` 为 `root:xyai-sync` 0640，`.pgpass` 属登录用户 0600；`run/` 子目录对登录用户可写，放进程锁与 force 标志。两把密钥共用一个登录用户 `xyai-sync`（密码锁定），靠各自的强制命令和两个数据库角色隔离；该用户的主目录和 `authorized_keys` 归 root，账号自己放宽不了限制。密钥 1 的 `authorized_keys` 行与 §7.3 密钥 2 同构，`command=` 换成 `export_usage_daily.sh`。124 的 sshd 另有 TCP wrappers（`/etc/hosts.deny` 为 `sshd:ALL`），`/etc/hosts.allow` 必须有 118 的私网地址（`sshd:192.168.164.52`），否则连接在密钥交换前被重置（`kex_exchange_identification: Connection reset by peer`）。依赖 `flock`、`sha256sum` 与 GNU coreutils。两份函数 SQL 用应用表属主（非超级用户）执行。
 - **cron（118，`/etc/cron.d/xyai-multi-site-sync`，以 `xyai-sync` 运行；服务器时区不是北京时间时加 `CRON_TZ=Asia/Shanghai`）**：`5-55/10 * * * *` 跑 `sync_users.py`；`0 1 * * *` 先跑一次 `sync_users.py` 再跑 `sync_external_usage.py`。十分钟任务错开到 5 分，避免与 01:00 的兜底执行抢进程锁（抢不到的一方退出码 3）。输出追加到 `/var/log/xyai-multi-site-sync/{users,usage}.log`，按周轮转。
 
-后续变更：两份函数 DDL 改动后随发版在 124 重新执行（`CREATE OR REPLACE`，幂等；签名变化时先 `DROP FUNCTION` 旧签名，否则会留下重载）；`tools/multi-site-sync/` 脚本同样从仓库重新安装，不在服务器上直接改。
+后续变更与双站发版流程：
+
+- **常规版本升级（118 源码构建 → 分发同包到 124）**：118 是唯一的源码构建机（`/opt/sub2api` 含完整 git 仓库与 Go/Node/pnpm 工具链），124 是轻量运行节点（仅含 `/opt/sub2api/backend/{bin,config,data,resources}`，无源码与编译工具链）。**每次升级 118 后，须将同一份产物同步迁移到 124**，保持两站运行同一套代码：
+  1. 在 118 拉取 `main`、构建前端与带 `-tags embed` 的单文件后端二进制 `/opt/sub2api/backend/bin/server`，重启 118 `sub2api` 并验完健康检查；
+  2. 将 118 编好的 `/opt/sub2api/backend/bin/server` 分发到 124 为 `bin/server.next`；同时比对 SHA-256，若 `/opt/sub2api/backend/resources/model-pricing/model_prices_and_context_window.json` 或 `/opt/sub2api/backend/config/request_intercept_rules.yaml` 有变更一并同步；
+  3. 在 124 校验 SHA-256 与 118 完全一致，保留原程序为 `bin/server.prev`，设置 `sub2api:sub2api` 与 `0750`，原子替换后**只执行 `systemctl restart sub2api`**（禁止重启 PostgreSQL/Redis，禁止手工执行 SQL；`backend/migrations/*.sql` 已由 `backend/migrations/migrations.go` 的 `//go:embed *.sql` 打包进 `bin/server`，124 无需拷贝 `migrations/` 目录即可在启动时自动执行新增迁移；含不可逆/重迁移的大版本升级前先对 124 `pg_dump` 备份，两站无需锁步同时重启）；
+  4. 校验 124 `systemctl is-active sub2api`、`http://127.0.0.1:52997/health`、启动日志及新增 migration 自动生效。
+- **同步函数与脚本变更**：仅当 `backend/internal/repository/sql/` 两份函数 DDL 有改动时，随发版在 124 重新执行（`CREATE OR REPLACE`，幂等；签名变化时先 `DROP FUNCTION` 旧签名，否则会留下重载）；`tools/multi-site-sync/` 脚本改动后同样从仓库重新安装到 `/opt/xyai-multi-site-sync/`，不在服务器上直接改。
 
 ### 9.2 回滚方案
 
@@ -508,7 +515,7 @@ flowchart LR
   - 完成架构、双 `SECURITY DEFINER` 最小权限函数、`01:30` 水位宽限、脚本入库与治理细节定稿。
   - **阶段 1 已实现（2026-12-04，分支 `feature/hy/10245_multi_site_usage_sync`）**：migration `266`、两份函数 SQL、组织用量后端合并与水位、前端水位与 Excel、`tools/multi-site-sync/` 脚本与测试。§9.3 各项本地通过；另在本机用 PG16 的两个库分别充当 118 与 124、真实 `psql` 14 端到端实跑：导出、人员同步（演练/落库/幂等/批量停用被拒/force 标志/恢复同步停用且不恢复本地停用/白名单为空或写错被拒/角色直连原表被拒）、用量同步（演练/落库/幂等替换/变少被拒与 `--allow-shrink`/缺口与当天被拒/零用量窗口/未匹配邮箱计数/远端失败保留旧数据并记失败），最后 118 报表合计与手工计算一致、水位与 `stale` 正确。实跑中 SSH 用本机脚本代替，两个强制命令脚本只把进程替换改成临时文件（Windows 版 `psql` 打不开 `/dev/fd`）。
   - **阶段 3 已上线（2026-12-04）**：124 清空两张授权表，角色收敛为 4 名 `admin`（即站点管理员白名单，名单只写在 124 `site.conf`）加 151 名普通用户，`registration_enabled`、`password_reset_enabled` 改为 `false`；第三方登录与绕过注册开关核查均为关闭，`registration_email_suffix_whitelist` 只有公司域名。人员同步演练结果与预检一致（新增 2、停用 0）后切到 `apply`，118 每 10 分钟定时执行，第二轮起无变更。变更前的授权行、被降级账号的角色与两项设置备份在 124 `/root/ms10245-governance-backup-20261204145359.sql`。
-  - **阶段 2 已发版（2026-12-04 15:49）**：118 由 main `2dca63e95`（0.2.26）升到 `a75736f04`（0.2.27 与本功能），只重启 sub2api，约 6 秒恢复；migration 266 自动执行，两张外站表建成时为空，新进程启动日志无报错。
+  - **阶段 2 已发版（2026-12-04 15:49 / 16:04）**：118 由 main `2dca63e95`（0.2.26）升到 `a75736f04`（0.2.27 与本功能），只重启 sub2api，约 6 秒恢复；migration 266 自动执行，两张外站表建成时为空，新进程启动日志无报错。随后将 118 编好的同 SHA-256 二进制及更新后的 `model_prices_and_context_window.json` 分发至 124（旧版留为 `bin/server.prev`）并只重启 124 `sub2api`，124 自动执行 migration `266`、PG/Redis PID 未变，两站代码与二进制完全一致。
   - **阶段 4 已上线（2026-12-04）**：124 装好导出函数、`usage_exporter`、密钥 1 与 `export_usage_daily.sh`；118 给 `multi_site_sync` 授权两张外站表，回刷 `2026-12-02`~`2026-12-03` 成功（7 行、4310 次请求、费用 187.0790874200，无未匹配邮箱），按日与 124 `usage_logs` 直接聚合逐项相等；01:00 定时已加上 `sync_external_usage.py`。
   - 上线演练已确认：两个角色直查任何表都被拒且不能执行对方的函数；真实 SSH 强制命令（密钥 1 的非法参数退出码 2；密钥 2 附带的参数被忽略，仍只按 stdin 校验）；Python 3.8.10 实机运行；真实 `flock`（单轮）；SMTP 实际发信。上线前 118 没有 `tmp124:` 补录行，无需清账。
   - 仍未验证：`from=` 的反向用例（124 公网入口先被 TCP wrappers 重置，测不到这一层）、`flock` 并发互斥、§9.3 验收第 2 条（118 停用测试用户后 124 跟随停用、本地手工停用不被恢复——需要专用测试账号）。
