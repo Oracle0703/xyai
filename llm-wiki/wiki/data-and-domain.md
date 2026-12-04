@@ -318,6 +318,7 @@ go generate ./cmd/server
 | `220_clear_non_grok_video_generation_config.sql` | 首次执行先创建 `groups_video_price_backup_220`, 再清空非 Grok、非 composite 分组的 legacy 与 per-model 视频价；composite 可能路由 Grok, 当前版本保留其配置。备份表确认无需回滚后才能人工删除。 |
 | `243_gpt_quota_display.sql` | GPT 账号额度展示：单例 `gpt_quota_display_config`（默认关闭、30/60 分钟、`version` 乐观锁、`last_slot_at` 槽位去重）、`gpt_quota_display_entries`（account_id 唯一、别名、selected）、每账号一行 `gpt_quota_display_snapshots`（窗口 JSONB，缺失为 SQL NULL；`sampled_at` 条件发布；`last_attempt_*`/`retry_after` 承载跨实例冷却与 429 退避）。与 `accounts.extra` 隔离；账号软删除不级联，读取按 `deleted_at` 排除。 |
 | `265_gpt_iq_test.sql` | GPT 降智测试：单例 `gpt_iq_test_config`（开关、`run_time`、`last_run_date`、判定/额度阈值、每日预算、保留期）；`gpt_iq_test_cases`（可变属性 + `current_revision_id` 可延迟 FK）与不可变 `gpt_iq_test_case_revisions`；`gpt_iq_test_batches`（`((TRUE)) WHERE status='running'` 部分唯一索引、`lease_token`、心跳）；`gpt_iq_test_results`（`entry_id` FK 额度条目 CASCADE，`status`/`reason`/`correct` 分列，回答 ≤64 KB）；`gpt_iq_test_daily_usage`；`gpt_iq_test_backoff`。设计 `docs/features/gpt-iq-test-design-cn.md` §11。 |
+| `266_external_usage_user_daily_rollups.sql` | 多站点组织用量：`external_usage_user_daily_rollups`（外站日汇总，主键 `site_id, bucket_date, user_email, platform`，另有 `(bucket_date, user_email)` 索引，CHECK 约束邮箱已规范化、请求数为正）与 `external_usage_sync_runs`（同步审计与水位；`(site_id, started_at DESC)` 索引和仅含成功记录的 `(site_id, window_end DESC)` 部分索引）。只建表，不改既有表，空表时报表与升级前一致。口径见下文“组织用量报表口径”。 |
 
 > 已知双 `151_` 前缀(上游 v0.1.137 自带): `151_account_autopause_expiry_index_notx.sql` 与 `151_channel_monitor_jitter.sql` 来自上游不同分支。runner 按**完整文件名** `sort.Strings` 排序并以 `WHERE filename = $1` 去重, 不依赖数字前缀唯一, 故两文件独立执行互不覆盖, 运行无影响; 不要为"对齐编号"去重命名已发布 migration(违反不可重命名/重排规则)。
 
@@ -475,6 +476,7 @@ Token Analysis 选中用户趋势口径:
 - `as_of` 由 service 规范化为 UTC 并裁剪到不晚于服务器当前时间, 防止客户端时钟超前; 日期 end 只进一步限制 usage log 查询, 不改变响应中的 canonical `as_of`。它不是密码学签名, 也不回溯用户状态或邮箱; active user 和组织分类始终按查询时的当前 `users` 数据计算。
 - 日汇总（migration 246）：`usage_user_daily_rollups(bucket_date, user_id, group_id(0=NULL), account_id)` 存请求数、四类 Token、`DECIMAL(24,10)` 费用；`usage_user_rollup_state.closed_before`（NULL=未初始化）是已发布日期的排他上界；`usage_user_rollup_dirty_days` 只追加（`id` 主键、`bucket_date` 非唯一索引）登记发布后原始日志变化的日期。`usage_logs` 触发器经 `mark_user_usage_rollup_dirty_day` 登记：INSERT 语句级只登记早于 `(clock_timestamp()+10min)` 北京日期的数据，DELETE/UPDATE 行级登记新旧日期，语句级 UPDATE 覆盖跨分区移动，TRUNCATE 重置汇总，按月 DROP 分区由 Go 侧补登整月。每个事务每天插入一行自己的标记（事务级 `set_config` 去重），不加锁、跨日事务不死锁；作业认领只删已提交标记，未提交写入方的标记提交后仍在，该天再次重建。初始化不清空标记。当天普通写入不写标记。汇总严格镜像原始日志（保留期清理后同样不可查）；组织/部门/平台仍在查询时按当前值计算。
 - 费用改为全程 numeric 求和后输出：与改造前逐行 double 求和相比，个别值的 6 位小数舍入可能变化（生产本月样本 1,343 组中 2 组），新值为精确值。
+- 外站日汇总（migration 266，设计 `docs/features/multi-node-usage-sync-design-cn.md`）：`external_usage_user_daily_rollups` 主键 `(site_id, bucket_date, user_email, platform)`，存请求数、四类 Token、`DECIMAL(24,10)` 费用；`user_email` 是外站导出时已规范化的 `LOWER(BTRIM(email))`，`platform` 由外站按同一平台表达式预先算好。跨站身份键只有邮箱（公司邮箱一人一个），没有跨站用户 ID 映射；邮箱对不上本站启用用户的行不计入报表、不报错，由同步脚本告警。`external_usage_sync_runs` 每次同步一行（窗口、状态、行数与合计、错误摘要、未匹配邮箱数），成功记录的最大 `window_end` 即该站水位。口径固定 T+1：报表上界所在自然日不含外站用量。两张表只由 `tools/multi-site-sync/sync_external_usage.py` 写入，应用进程只读。
 
 User x platform quota:
 

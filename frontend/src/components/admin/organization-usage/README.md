@@ -5,7 +5,7 @@
 | 组件 | 职责 |
 | --- | --- |
 | `OrganizationUsageFilters.vue` | 北京时间周期、授权组织/部门、平台及邮箱筛选；组织变化清部门，未应用草稿时禁用导出。平台选项与后端白名单一致，不取平台注册表 |
-| `OrganizationUsageOverview.vue` | 6 张统计卡片（成员人数、活跃人数/率、请求、Token、费用）和团队用量冠军卡片；冠军卡片头展示报表区间、数据截至与归属口径。`active_users` 为成员人数，`used_users` 为有记录人数 |
+| `OrganizationUsageOverview.vue` | 6 张统计卡片（成员人数、活跃人数/率、请求、Token、费用）和团队用量冠军卡片；冠军卡片头展示报表区间、数据截至、各外站汇总水位与归属口径。`active_users` 为成员人数，`used_users` 为有记录人数 |
 | `OrganizationUsageTrendChart.vue` | Chart.js 双轴、日周月粒度、独立 loading/error/retry；系列为总 Token、各组织总 Token（按 `points[].organizations`，颜色按组织固定；“其他”有用量才画；可见组织不足两个时不画）和请求数，不画输入/输出 Token；总 Token 包含缓存创建/读取；数据截至只在最后一个桶的 tooltip 中显示 |
 | `OrganizationUsageSummary.vue` | 仅渲染服务端返回的组织，不补范围外组织行；按钮提交原内部键 |
 | `OrganizationUsageBreakdowns.vue` | 同范围部门/平台汇总，平台活跃人数不能相加作为总人数 |
@@ -16,6 +16,10 @@
 组织内部键 `xunyou / wsdashi / other` 显示为迅游/速宝/其他，部门名称动态配置。平台筛选只过滤用量，零用量成员仍保留。
 
 页面布局与其他管理页一致：标题和描述由 `AppHeader` 按路由元信息显示，页面内不再重复；各区块用 `card` 承载，区块间距 `space-y-6`；统计卡片在 2xl 以下每行 3 张，避免 1280px 宽度截断数值。
+
+## 外站汇总水位
+
+Summary 的可选字段 `external_sites`（无外站同步记录时不返回）逐站给出 `synced_through` 与 `stale`。“数据截至”只描述本站；外站是每日凌晨汇总的整日数据（T+1），所以在其后逐站显示“已汇总至某日”，`stale=true`（最近一次失败、从未成功或未覆盖应到日期，由后端按 01:30 宽限判定）时改为告警徽标并带提示，前端不自行推算是否延迟。失败原因不随接口返回（部门/组织负责人也能看报表，失败文本可能带内网地址），只留在 `external_usage_sync_runs` 与运维告警邮件。Excel 报表概览在“数据截至”下一行写“外站汇总截至”，无外站时不写该行。设计：`docs/features/multi-node-usage-sync-design-cn.md`。
 
 ## 页面请求与导出
 

@@ -84,11 +84,23 @@ export interface OrganizationUsagePlatform extends OrganizationUsageMetrics {
   used_users: number
 }
 
+// Usage of an independently deployed site arrives as whole days once a night, so range.as_of
+// does not describe it: synced_through is the last day merged, empty before the first success.
+// The failure reason is not part of the response; operators read it from the sync run table.
+export interface OrganizationUsageExternalSiteStatus {
+  site_id: string
+  synced_through: string
+  last_sync_at?: string
+  last_status: string
+  stale: boolean
+}
+
 export interface OrganizationUsageSummaryResponse {
   departments?: OrganizationUsageDepartment[]
   platforms?: OrganizationUsagePlatform[]
   scope_version?: string
   applied_filters?: OrganizationUsageAppliedFilters
+  external_sites?: OrganizationUsageExternalSiteStatus[]
   range: OrganizationUsageRange
   overview: OrganizationUsageOverview
   organizations: OrganizationUsageOrganization[]

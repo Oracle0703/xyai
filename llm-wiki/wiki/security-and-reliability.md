@@ -101,6 +101,17 @@
 - Gemini 采用上游统一并发映射，继续保留本地缓存故障 503 脱敏响应及统一 model-action 路径校验。RequestArchive/RequestIntercept、Prompt Risk、子管理员和部门授权链保持第一父实现。
 - 模型白名单放宽为任意位置 `*` 只改变模式匹配，不改变鉴权、归档/拦截及 Composite rewrite 的先后顺序；未知模型不因通配配置自动变成上游可用模型。
 
+## 多站点用量与人员同步边界
+
+设计与上线步骤：`docs/features/multi-node-usage-sync-design-cn.md`。118 是唯一注册与部门治理主站；外站（124）独立库、独立 Redis，两站数据库都只监听回环地址。
+
+- 两个方向都只经外站上的 `SECURITY DEFINER` 函数（`backend/internal/repository/sql/`，手工安装，属主为应用表属主而非超级用户）：`export_external_usage_daily(DATE, DATE)` 给角色 `usage_exporter`，`apply_user_sync(JSONB, TEXT[], BOOLEAN)` 给角色 `user_syncer`。两个角色只有各自函数的 `EXECUTE`，对任何表没有权限；函数固定 `search_path = public, pg_temp`。不能改成直接授表权限：`users` 上的触发器（migration 184 等）不是 `SECURITY DEFINER`，会以调用角色读 `api_keys.key`、写 `auth_cache_invalidation_outbox`。
+- `apply_user_sync` 整轮拒绝且不做任何变更的情况：快照为空或缺字段、白名单为空、白名单邮箱在本站没有账号、本轮要停用的人数超过 `GREATEST(1, FLOOR(启用非白名单账号数 × 10%))` 而未带 `p_force`（下限是 1 不是固定人数，否则只有几个账号的试跑站点全员停用也放行）。白名单与 `p_force` 只能来自外站本机配置或本机手工执行，主站只送快照；否则主站失陷即可用快照里的密码哈希覆盖外站管理员密码。
+- 一次性 force 标志在 `remote/apply_user_sync.sh` 调用数据库之前删除，保证最多生效一次；此后函数拒绝或数据库失败都不恢复，失败输出带 `force_consumed=true`。不要改成“成功后再删”或“失败后恢复”。
+- 同步失败原因（`external_usage_sync_runs.error_message`）不进组织用量接口：部门/组织负责人也能看报表，而失败文本来自 SSH 与远端报错，可能带内网地址、端口和脚本路径。`external_sites` 只给 `site_id`、`synced_through`、`last_sync_at`、`last_status`、`stale`。
+- 只恢复同步自己停用的账号（`external_user_sync_state.disabled_by_sync`），外站管理员手工停用的不恢复；白名单账号不停用、不恢复、不改密码。停用经触发器使该用户全部 API Key 的认证缓存失效。
+- 快照含 `password_hash`，两端都不落盘、不写日志。用量与人员各用一把受限 SSH 密钥（`authorized_keys` 强制命令）。
+
 ## 部门数据隔离
 
 - **锁协议：** 锁序：需成员保护的重置为 `users` → `user_subscriptions`；计费仓储分支为 `user_subscriptions` → `users`。当前网关 command 二选一使一次计费只走一侧，该约束失效时可能形成 AB-BA 环；RV5 已覆盖费用互斥和真实 PG 并发，未来混合扣费需先统一锁序。

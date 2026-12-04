@@ -1,0 +1,30 @@
+# 外站（124）本机配置。复制为脚本同目录下的 site.conf（/opt/sub2api/ops/site.conf）。
+# 格式：每行 KEY=VALUE，等号两边不留空格，值不加引号；脚本只读取，不执行本文件。
+# 权限：root 所有，两个同步登录用户只读。118 改不了这里的任何一项。
+
+# 本站在 118 报表里的站点标识，须与 118 配置里的 site_id 一致。
+SITE_ID=site-124
+
+# 本机 PostgreSQL。两个角色各自只有对应函数的 EXECUTE 权限。
+PSQL_BIN=psql
+PSQL_HOST=127.0.0.1
+PSQL_PORT=5432
+PSQL_DATABASE=CHANGE_ME_DB_NAME
+USAGE_EXPORTER_USER=usage_exporter
+USER_SYNCER_USER=user_syncer
+# 两个角色的密码放这个 pgpass 文件（0600），不写在这里。
+PGPASSFILE=/opt/sub2api/ops/.pgpass
+STATEMENT_TIMEOUT_MS=120000
+
+# 用量导出：单次请求允许的最大天数。
+MAX_WINDOW_DAYS=400
+
+# 人员同步模式：dry-run 在事务内调用后回滚，只返回将发生的变更；核对无误后改为 apply。
+USER_SYNC_MODE=dry-run
+# 站点管理员白名单，逗号分隔。名单内的账号不会被同步停用，也不会被覆盖密码；不能为空。
+SITE_ADMIN_WHITELIST=CHANGE_ME_ADMIN@example.com
+# 一次性 force 标志：运维在本机 touch 该文件，下一轮 apply 用掉并删除。目录须对人员同步登录用户可写。
+FORCE_FLAG_FILE=/opt/sub2api/ops/run/user-sync.force
+FORCE_MAX_AGE_SECONDS=3600
+LOCK_FILE=/opt/sub2api/ops/run/user-sync.lock
+MAX_SNAPSHOT_BYTES=16777216

@@ -171,6 +171,7 @@ Go 工具链为 1.27.4，`github.com/gorilla/websocket` 使用上游固定的 `v
 
 - 后台任务锁分两类: `LeaderLockCache` 的 Redis 键是 `leader:lock:` + 逻辑键（如 `dashboard:aggregation:leader`、`backup:scheduled:leader`、`token-analysis:classification:leader`(Token Analysis 分类作业, 每分钟, TTL 10 分钟, 仅 `index_enabled` 时启动)、`payment:order:expiry:leader`、`jobs:openai-auto-reset-credit`）, 无续约、完成即释放, Redis 不可用回退 PG advisory; Ops 系列（`ops:metrics:collector:leader`、`ops:aggregation:hourly|daily:leader`、`ops:alert:evaluator:leader`、`ops:cleanup:leader`、`ops:scheduled_reports:leader`）是业务自行 `SETNX` 的裸键, 没有 `leader:lock:` 前缀; Channel Monitor V2 聚合只用 PG advisory。
 - 无跨实例锁、多副本会重复执行的任务: TokenRefreshService（靠 per-account 锁与 provider 并发/QPS 门减轻）、Channel Monitor V1 runner（每实例都探测）、TokenAnalysis 自动索引、CN provider 余额检查、UsageCleanup 任务执行器（任务表抢活）。
+- 多实例共享 Redis 的未解决冲突: 每个进程启动时 `backend/internal/service/wire.go#ProvideConcurrencyService` 无条件执行 `CleanupStaleProcessSlots`, 按本进程随机前缀删除活跃索引内其它前缀的账号/用户并发槽并删除等待计数键（`backend/internal/repository/concurrency_cache.go`）, 没有配置开关也不区分节点, 任一实例启动都会清掉其它实例的在线槽。等待计数是普通计数器, 每次成功入队刷新 TTL, 进程异常退出后的残留只靠这次启动清理删除, 所以不能简单跳过清理。上线第二个实例前必须先处理。
 - Token Analysis 历史故障恢复不能只点增量索引或清空错误数字：需保留原文，按 archive_id/字节位置/哈希预检缺口，分别恢复摘要、净输入、响应事实，再核对计费关联。损坏正文不可推测补造，失败计数含 response 与坏行，不能当请求数。一次性生产恢复与隔离 helper 测试入口：`docs/features/token-analysis-design-cn.md` §13.2（补录验收已并入）；正式机制设计：`docs/features/token-analysis-design-cn.md` §13–§14（恢复方案已并入），尚未部署。
 - 启动迁移的 PostgreSQL advisory lock ID 为 `694208311321144027`, `pg_try_advisory_lock` 每 500ms 轮询, 迁移总超时 10 分钟; 瞬时错误重试实现在 `backend/internal/repository/ent.go`, 不在 `migrations_runner.go`。
 - settings 没有统一缓存也没有 settings 级 Redis pub/sub: Panel 限流与网关运行态各 60s（出错 5s）, 请求归档 5s（出错 1s）, OpenAI API Key 健康熔断 30s, Ops 运行态 30s; 只有 Prompt Audit 配置额外用 Redis 频道 `sub2api:prompt_guard:config:invalidate`。
@@ -232,6 +233,7 @@ Go 工具链为 1.27.4，`github.com/gorilla/websocket` 使用上游固定的 `v
 - 唯一文档 `docs/features/link-probe-118-design-cn.md`：按“客户端 ⇄ 118、118 ⇄ 上游”四个方向和丢包、拥塞、饱和等机理定位变慢；阶段 1 由 `tools/netprobe/` 的独立 systemd 服务采集，不改 sub2api、不重启现有服务；网关请求级埋点属阶段 2，未批准。
 - 已核实拓扑：客户端直连 sub2api 的 52997（明文 HTTP，无反向代理，`eth0`）；上游 443 经隧道接口 `looped-network`（外层 `eth1`）直连，无应用层代理；隧道对端与公司出口归网络部。抓 52997 的包只能截取包头（54 字节），否则会写入请求正文。
 - 运行状态见 `/var/lib/xyai-netprobe/data/summary.json`；代码校验清单与基线见 `/opt/xyai-netprobe/`。公网按 eth0 收发合计 2000 Mbps 计算，隧道与公司出口容量未知。2026-12-02 修复包已部署，118 包 `ab376254b7f6`，两端 SHA-256 清单通过；原始指标按 3 天滚动，事件证据上限 20 GiB，工作时段仅保存包头；内网机主动发起 irtt（方式 B），以单一来源访问 118 独立 HMAC 应答端。UDP 分方向与 /health 结果在内网机，118 侧的实时事件来自本机观测，后续用 peer_report.py 并排核对。旧版 ss 不提供 `rcv_ooopack` 时，`c2s` / `u2s` 没有乱序或同窗 UDP 证据就保持方向未知，eth0 共享利用率单独记为 shared 观察。单向接收乱序指标须保留缺失值。
+- 日报口径限制: `observed_bytes` 是 `tools/netprobe/collector.py` 按相邻两次 `ss` 采样对同一套接字求的增量, 套接字首次被采到之前的字节不计入, 存活不足一个采样间隔（约 10 秒）的连接完全不计, 所以它是下限, 不能当流量总量, 也不能拿客户端侧与上游侧相除推断放大或压缩倍数; 总量与峰值以接口计数（`host.ifaces`、`peak_combined_mbps`）为准。TLS 探测对每个解析地址（含 IPv6）各记一行, 失败数须按地址族拆开再解读。
 - 2026-11-25 一次性采集的结论与缺口见该文档 §2；原始采集器和报告在仓库外 `E:\tmp\xyai-network-workday-20261125\`。
 
 ## 本地启动
@@ -569,6 +571,20 @@ Windows 没有 make 时, 直接运行 Makefile 内对应原始命令。
 - audit 例外检查: `tools/check_pnpm_audit_exceptions.py --audit frontend/audit.json --exceptions .github/audit-exceptions.yml`
 
 `.github/workflows/release.yml` 负责 tag `v*` 发布。管理端版本徽章可查询最近 3 个 GitHub release 并触发在线回退; 服务端实现位于 `internal/service/update_service.go` 和 `internal/repository/github_release_service.go`, 回退属于高风险系统操作, 必须保留管理员校验、目标版本校验和执行日志。可选环境变量 `UPDATE_GITHUB_TOKEN` 只给 `https://api.github.com` release 查询附加 Bearer token, `GITHUB_TOKEN` / `GH_TOKEN` 不复用；release asset 与 checksum 下载保持匿名, API redirect 离开该 host 时删除 Authorization。
+
+## 多站点用量与人员同步（118 ⇄ 外站）
+
+设计、上线顺序与回滚唯一入口：`docs/features/multi-node-usage-sync-design-cn.md`。状态：代码与脚本已入库，尚未部署；部署后在此补实际状态。
+
+- 脚本在 `tools/multi-site-sync/`，服务器上的 `/opt/sub2api/ops/` 只是仓库安装副本，不在服务器上直接改。只依赖 Python 3.8 标准库、`psql`、`ssh`；用法、配置键与退出码写在各文件头。
+- 118 侧：`sync_external_usage.py`（cron 每日 01:00 北京时间）与 `sync_users.py`（每 10 分钟，错开到 5 分；01:00 前先兜底跑一次），共用 `sync_common.py`。配置 `/opt/sub2api/ops/multi-site-sync.json`（示例 `config.example.json`）；数据库与 SMTP 密码放 `PGPASSFILE`、`smtp_password_file`，不进配置文件。
+- 外站侧：`remote/export_usage_daily.sh`、`remote/apply_user_sync.sh` 分别是两把 SSH 密钥在 `authorized_keys` 里的强制命令，同目录 `site.conf`（示例 `remote/site.conf.example`）。`backend/internal/repository/sql/` 的两份函数 SQL 用应用表属主手工执行，文件改动后重新执行；签名变化先 `DROP FUNCTION` 旧签名。
+- 用量同步：自动窗口从 `min(昨天-2 天, 上次成功日或站点 first_date)` 到昨天，连续失败后自动补齐。手工 `--from`/`--to` 必须带 `--site`；`--from` 晚于水位次日、`--to` 晚于昨天会被拒（退出码 2）。某天请求数比库内少则整轮拒绝并保留旧数据，确属外站有意清理才带 `--allow-shrink`，且必须同时写明 `--site`、`--from`、`--to`（不能落在自动窗口上，否则退出码 2）。`--dry-run` 不写库。
+- 人员同步：118 只送快照。演练/落库（`USER_SYNC_MODE`，缺省 `dry-run`）、管理员白名单、一次性 force（在外站 `touch` 标志文件，一小时内有效、用一次即删）都只在外站 `site.conf` 与本机操作，118 侧没有对应参数。force 标志进入数据库调用就算用掉：那一轮被函数拒绝或数据库失败时，告警里会写 `force flag ... was used up`，修好原因后要重新 `touch`。批量停用阈值是启用非白名单账号数的 10%（向下取整，至少 1）。被拒原因见 security-and-reliability“多站点用量与人员同步边界”。
+- 观测：`SELECT id, site_id, window_start, window_end, status, unmatched_emails, error_message, started_at FROM external_usage_sync_runs ORDER BY id DESC LIMIT 10;` 最近一次失败或水位未到昨天（01:30 后）时，报表页外站水位显示告警徽标。告警邮件按告警键退避（缺省 1 小时）。
+- 停用：注释 118 的 cron 并清空 `external_usage_user_daily_rollups` 与 `external_usage_sync_runs`，报表立即回到单站口径，无需重启。
+- 验证：`python -m unittest discover -s tools/multi-site-sync -p "test_*.py" -v`（强制命令脚本的用例在没有 `flock` 的 Git Bash 下跳过）；Go 集成 `go test -tags=integration -p 1 -count=1 ./internal/repository -run 'TestOrganizationUsageExternalIntegration|TestExternalUsageSyncSQL' -v`，以两个受限角色实测最小权限。服务端 `lc_messages` 非英文时权限错误文本是本地化的，判定一律用 SQLSTATE。
+- 本机端到端实跑方法（2026-12-04 做过一次）：嵌入式 PG 起两个库分别充当 118 与外站，用真实 `psql` 安装角色与两份函数，`ssh.command` 指向一个把远端命令放进 `SSH_ORIGINAL_COMMAND` 后本地执行强制命令脚本的替身。Windows 上要把强制命令脚本里的进程替换改成临时文件（原生 `psql.exe` 打不开 `/dev/fd`），并在替身里去掉 Python 文本管道加上的回车。
 
 ## 组织用量日汇总验证与上线
 

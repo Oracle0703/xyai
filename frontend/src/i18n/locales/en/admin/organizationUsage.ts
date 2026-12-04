@@ -24,6 +24,12 @@ export default {
       applyFiltersBeforeExport: 'Apply the filters before exporting.'
     },
     overview: { title: 'Overview' },
+    externalSites: {
+      synced: 'Site {site} merged through {date} (T+1)',
+      stale: 'Site {site} sync delayed or failed, merged through {date} only',
+      never: 'Site {site} has not been merged yet',
+      staleHint: 'The sync of this site is delayed or failed. The report may lack its most recent days.'
+    },
     trend: {
       title: 'Usage trend',
       granularity: 'Trend granularity',

@@ -391,6 +391,7 @@ API 模块分布:
 - Excel 构建在 `frontend/src/utils/organizationUsageReport.ts`, 生成“报表概览、人员汇总、组织汇总、部门汇总、平台汇总、月度明细、周度明细、日度明细”八个 Sheet。人员汇总为筛选范围内全部人员（含零用量成员、组织/部门、费用和日周月峰值），设置列宽与自动筛选，不受页面分页限制。所有数据 Sheet（含新增汇总）合计最多 100,000 行; workbook 构建与 `XLSX.write` 在可终止的 `organizationUsageExport.worker.ts` 中执行, 页面卸载只清理任务, 不显示用户主动取消提示。
 - 人员表“每页”前的截图按钮通过 `utils/tableScreenshot.ts` 按需加载 `html2canvas`，下载当前页所有实际人员行及完整宽表列的 PNG，文件名包含日期范围和页码；截图不请求其它分页。空数据/加载中禁用，重复点击防重，分页、查询数据变化或卸载时作废在途截图。
 - 页面人员表（`OrganizationUsagePeopleTable.vue`）2026-11-13 起不展示实际成本，原位置改为前端计算的“输入输出比”= `output_tokens / input_tokens × 100%`（一位小数，输入为 0 显示 `-`）；该列服务端排序，`sort_by=output_input_ratio`（`ORGANIZATION_USAGE_SORT_FIELDS`），无比值的行升降序都排最后；`actual_cost` 排序键仍保留但页面不再触发。概览卡片、组织/部门/平台汇总和 Excel 仍含实际成本，响应字段不变。
+- 外站汇总水位：Summary 可选字段 `external_sites`（`OrganizationUsageExternalSiteStatus`，无外站同步记录时不返回）经 View 传给 `OrganizationUsageOverview.vue`，在“数据截至”后逐站显示“已汇总至某日（T+1）”；`stale=true` 时改为告警徽标，是否延迟只看后端给的 `stale`，前端不推算。接口不返回失败原因。Excel 报表概览在“数据截至”下一行写“外站汇总截至”，无外站时不写该行。
 - 页面组件位于 `frontend/src/components/admin/organization-usage/`; 人员表始终保持宽表横向滚动, 不使用移动端卡片化 DataTable。修改筛选、组织汇总、峰值、趋势或导出交互时同步该目录 README、View/Worker 测试与中英文 `admin/organizationUsage.ts` locale。
 
 管理端 Token Analysis 计费用量趋势:

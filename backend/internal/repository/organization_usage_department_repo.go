@@ -64,7 +64,7 @@ func (r *organizationUsageRepository) scopedQuery(query string, args []any) (str
 		if strings.Contains(query, "/* department_platform */") {
 			args = append(args, r.filters.Platform)
 			n := len(args)
-			query = strings.ReplaceAll(query, "/* department_platform */", fmt.Sprintf("AND ($%d='all' OR COALESCE(NULLIF(%s,''),'unknown')=$%d)", n, usageLogEffectivePlatformExpr, n))
+			query = strings.ReplaceAll(query, "/* department_platform */", fmt.Sprintf("AND ($%d='all' OR %s=$%d)", n, organizationUsagePlatformExpr, n))
 		}
 	}
 	return r.plan.bind(query, args)
@@ -257,12 +257,12 @@ func (r *organizationUsageRepository) breakdowns(ctx context.Context, p service.
 		return err
 	}
 	query, args := planned.plan.bind(`WITH `+organizationUsageDaysCTE("= ANY($1::bigint[])", "ul.created_at >= $2 AND ul.created_at < $3")+`
-SELECT d.user_id,COALESCE(NULLIF(`+usageLogEffectivePlatformExpr+`,''),'unknown'),COALESCE(SUM(d.requests),0)::bigint,
+SELECT d.user_id,`+organizationUsagePlatformExpr+`,COALESCE(SUM(d.requests),0)::bigint,
 COALESCE(SUM(d.input_tokens),0)::bigint,COALESCE(SUM(d.output_tokens),0)::bigint,
 COALESCE(SUM(d.cache_creation_tokens),0)::bigint,COALESCE(SUM(d.cache_read_tokens),0)::bigint,
 COALESCE(SUM(d.input_tokens+d.output_tokens+d.cache_creation_tokens+d.cache_read_tokens),0)::bigint,COALESCE(SUM(d.actual_cost),0)::double precision
 FROM usage_days d LEFT JOIN groups g ON g.id=d.group_id LEFT JOIN accounts a ON a.id=d.account_id
-WHERE ($4='all' OR COALESCE(NULLIF(`+usageLogEffectivePlatformExpr+`,''),'unknown')=$4)
+WHERE ($4='all' OR `+organizationUsagePlatformExpr+`=$4)
 GROUP BY d.user_id,2 ORDER BY d.user_id,2`, []any{pq.Array(r.scopeIDs), p.StartTime, p.EndTime, r.filters.Platform})
 	rows, err := r.executor().QueryContext(ctx, query, args...)
 	if err != nil {
