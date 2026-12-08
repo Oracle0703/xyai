@@ -5,10 +5,11 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from classify import classify_window, mechanisms, scope
-from collector import COUNTERS, aggregate, difference, parse_ss, prefix
+from collector import COUNTERS, PassiveCollector, aggregate, difference, parse_ss, prefix
 from hoststats import qdisc
 from report import parse_datetime, write_daily
 
@@ -62,6 +63,42 @@ class SocketTests(unittest.TestCase):
         self.assertEqual(result["retrans_den"], 3000)
         self.assertEqual(result["retrans_ratio"], 200 / 3000)
 
+    def test_ss_omitted_limit_timers_are_known_zeros(self):
+        def busy(ms, limited=""):
+            return parse_ss(REAL.replace("busy:128448ms", "busy:%dms%s" % (ms, limited)), 1234)
+        def delta(before, after):
+            return after, {k: difference(after[k], before[k]) for k in COUNTERS}
+        self.assertEqual((busy(1000)["rwnd_limited"], busy(1000)["sndbuf_limited"]), (0, 0))
+        # One limited socket among twenty busy ones, limited for the first time.
+        rows = [delta(busy(1000), busy(61000, " rwnd_limited:20000ms(32.8%)"))] + [delta(busy(1000), busy(61000))] * 19
+        group = aggregate(rows)
+        self.assertEqual(group["peer_limited_num"], 20000)
+        self.assertEqual(group["peer_limited_den"], 20 * 60000)
+        self.assertNotIn("peer_window_limited", mechanisms({"peer_limited_ratio": group["peer_limited_ratio"]})[0])
+
+    def test_unprinted_counter_stays_unknown_until_ss_shows_it(self):
+        idle = REAL.replace("busy:128448ms ", "").replace("retrans:0/287 ", "")
+        unknown = parse_ss(idle, 1234)
+        self.assertEqual([unknown[k] for k in ("busy", "rwnd_limited", "retrans_segs", "rcv_ooopack")], [None] * 4)
+        shown = parse_ss(idle, 1234, {"busy", "retrans", "rcv_ooopack"})
+        self.assertEqual([shown[k] for k in ("busy", "retrans_segs", "rcv_ooopack")], [0, 0, 0])
+        self.assertIsNone(shown["backoff"])
+
+    def test_collector_learns_which_counters_ss_prints(self):
+        quiet = REAL.replace("retrans:0/287 ", "").replace("sk:5e0cad", "sk:5e0cae")
+        outputs = iter(["1234\n", REAL + "\n" + quiet + "\n"])
+        with mock.patch("collector.command", side_effect=lambda *args, **kwargs: next(outputs)):
+            collector = PassiveCollector({"upstream_domains": []})
+            collector.host = mock.Mock(**{"sample.return_value": {}})
+            sample = collector.sample()
+            collector.close()
+        self.assertEqual(sample["groups"]["client"]["connections"], 2)
+        self.assertIn("retrans", collector.printed)
+        self.assertNotIn("rcv_ooopack", collector.printed)
+        second = next(s for s in collector.previous.values() if s["cookie"] == "5e0cae")
+        self.assertEqual(second["retrans_segs"], 0)
+        self.assertIsNone(second["rcv_ooopack"])
+
     def test_deltas_are_paired(self):
         s = parse_ss(REAL, 1234)
         a = {k:None for k in COUNTERS}
@@ -87,6 +124,27 @@ class SocketTests(unittest.TestCase):
 class DiagnosticTests(unittest.TestCase):
     def test_report_accepts_postgres_short_timezone(self):
         self.assertEqual(parse_datetime("2026-01-02 12:00:05.123456+08").utcoffset().total_seconds(), 8 * 3600)
+
+    def test_report_pads_trimmed_fraction_for_python38(self):
+        self.assertEqual(parse_datetime("2026-01-02 12:00:05.12+08").microsecond, 120000)
+        # Python 3.8 accepts only this exact shape: six digits and +HH:MM.
+        for text, strict in (("2026-01-02 12:00:05.12+08", "2026-01-02 12:00:05.120000+08:00"),
+                             ("2026-01-02T12:00:05.1234567Z", "2026-01-02T12:00:05.123456+00:00"),
+                             ("2026-01-02 12:00:05.5", "2026-01-02 12:00:05.500000"),
+                             ("2026-01-02 12:00:05+08", "2026-01-02 12:00:05+08:00")):
+            with self.subTest(text=text), mock.patch("report.datetime") as strict_parser:
+                parse_datetime(text)
+                strict_parser.fromisoformat.assert_called_once_with(strict)
+
+    def test_path_mtu_is_compared_with_the_tunnel_interface(self):
+        samples = [dict(ts=i * 5, interval=5, prefixes={}, groups={}, host={}) for i in range(1, 13)]
+        def tagged(config, **measured):
+            probe = dict(kind="pmtu", ts=30, ok=True, exact=True, target="192.0.2.1", **measured)
+            return any("possible_mtu_below_reference" in e["tags"] for e in classify_window(samples, [probe], config))
+        self.assertTrue(tagged({}, max_confirmed_ip_bytes=1400, interface_mtu=1500))
+        self.assertFalse(tagged({}, max_confirmed_ip_bytes=1500, interface_mtu=1500))
+        self.assertFalse(tagged({}, max_confirmed_ip_bytes=1400))
+        self.assertFalse(tagged({"tunnel_mtu": 1400}, max_confirmed_ip_bytes=1400, interface_mtu=1500))
 
     def test_hit_and_exclusion(self):
         loss = dict(retrans_num=65536, retrans_den=1e6)

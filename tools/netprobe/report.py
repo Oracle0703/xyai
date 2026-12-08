@@ -21,6 +21,8 @@ def parse_datetime(value):
     text = str(value).strip().replace("Z", "+00:00")
     # PostgreSQL may render Asia/Shanghai as +08 rather than +08:00.
     text = re.sub(r"([+-]\d{2})$", r"\1:00", text)
+    # PostgreSQL trims trailing zeros; Python 3.8 needs exactly six digits.
+    text = re.sub(r"\.(\d{1,6})\d*(?=$|[+-])", lambda m: "." + m[1].ljust(6, "0"), text)
     return datetime.fromisoformat(text)
 
 

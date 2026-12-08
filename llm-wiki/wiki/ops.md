@@ -228,12 +228,14 @@ Go 工具链为 1.27.4，`github.com/gorilla/websocket` 使用上游固定的 `v
 - Windows 按系统 UserProfile 定位 `.claude/settings.json`，macOS 使用系统 Foundation 写入该 JSON 及 Zsh/Bash 启动文件；尊重 `CLAUDE_CONFIG_DIR`、macOS `ZDOTDIR`，不写死用户名/盘符。JSON 递归合并保留无关配置，坏 JSON/字段结构/不完整 shell 标记拒绝覆盖，写入前备份；macOS 配置块可重复更新。
 - 固定网关 `http://118.25.112.30:52997`，包含用户指定的 `bypassPermissions` 等模板值。测试入口 `node tools/claude-setup/test-setup.cjs`，只写临时目录；macOS 文件桥接替身不等于实机验收。
 
-## 118 链路探针（118 与内网探针已启用）
+## 118 链路探针与 124 对照采集
 
-- 唯一文档 `docs/features/link-probe-118-design-cn.md`：按“客户端 ⇄ 118、118 ⇄ 上游”四个方向和丢包、拥塞、饱和等机理定位变慢；阶段 1 由 `tools/netprobe/` 的独立 systemd 服务采集，不改 sub2api、不重启现有服务；网关请求级埋点属阶段 2，未批准。
+- 设计、三处实查配置和包版本见 [118 双向链路探针 §10](../../docs/features/link-probe-118-design-cn.md#10-验证)。阶段 1 由 `tools/netprobe/` 的独立 systemd 服务采集；网关请求级埋点属阶段 2，未批准。
 - 已核实拓扑：客户端直连 sub2api 的 52997（明文 HTTP，无反向代理，`eth0`）；上游 443 经隧道接口 `looped-network`（外层 `eth1`）直连，无应用层代理；隧道对端与公司出口归网络部。抓 52997 的包只能截取包头（54 字节），否则会写入请求正文。
-- 运行状态见 `/var/lib/xyai-netprobe/data/summary.json`；代码校验清单与基线见 `/opt/xyai-netprobe/`。公网按 eth0 收发合计 2000 Mbps 计算，隧道与公司出口容量未知。2026-12-02 修复包已部署，118 包 `ab376254b7f6`，两端 SHA-256 清单通过；原始指标按 3 天滚动，事件证据上限 20 GiB，工作时段仅保存包头；内网机主动发起 irtt（方式 B），以单一来源访问 118 独立 HMAC 应答端。UDP 分方向与 /health 结果在内网机，118 侧的实时事件来自本机观测，后续用 peer_report.py 并排核对。旧版 ss 不提供 `rcv_ooopack` 时，`c2s` / `u2s` 没有乱序或同窗 UDP 证据就保持方向未知，eth0 共享利用率单独记为 shared 观察。单向接收乱序指标须保留缺失值。
-- 日报口径限制: `observed_bytes` 是 `tools/netprobe/collector.py` 按相邻两次 `ss` 采样对同一套接字求的增量, 套接字首次被采到之前的字节不计入, 存活不足一个采样间隔（约 10 秒）的连接完全不计, 所以它是下限, 不能当流量总量, 也不能拿客户端侧与上游侧相除推断放大或压缩倍数; 总量与峰值以接口计数（`host.ifaces`、`peak_combined_mbps`）为准。TLS 探测对每个解析地址（含 IPv6）各记一行, 失败数须按地址族拆开再解读。
+- 2026-12-08 11:03–11:05（北京时间）只读核验，三处安装包均为 `831fabe2db14`。118 的主采集器与 UDP 应答端均为 `inactive/disabled`、`MainPID=0`，UDP 2112 无监听。停采时刻为 12 月 7 日 17:47:51，保留在 `/var/lib/xyai-netprobe/data/summary.json` 的最终状态为 `stopped`。
+- 内网客户端仍为 `active/enabled`。12 月 8 日 10:54:06–11:04:06，访问 118 的 `/health` 有 60/60 次 HTTP 200，向同一主机发起的 10 次 irtt 会话均失败。健康检查与 UDP 结果分别读取；此窗口无法计算分方向丢包率。124 的主采集器自 12 月 3 日 21:28:27 启动，本次仍为 `active/enabled`，11:04:36 有新指标；124 未安装应答端或客户端单元。
+- 118 与 124 主采集器配置为工作日 09:00–19:00 每 5 秒、其余每 30 秒，原始指标保留 3 天，事件证据上限 20 GiB。公网按 eth0 收发合计 2000 Mbps 计算，隧道与公司出口容量未知。对运行包支持的 `ss` 计数器，已能判断为零的省略值按零处理；旧版 `ss` 从未输出的接收侧 `rcv_ooopack` 保留缺失。缺少乱序或同窗 UDP 证据时，`c2s`、`u2s` 保持方向未知。
+- 日报的 `observed_bytes` 累加相邻两次采样中同一套接字的字节增量，可能漏掉采样间隙结束的连接；当前运行包遇到缺少 TCP 信息的短行也可能高估下一次增量。流量总量与峰值以接口计数（`host.ifaces`、`peak_combined_mbps`）为准。TLS 失败数按地址族拆开解读。
 - 2026-11-25 一次性采集的结论与缺口见该文档 §2；原始采集器和报告在仓库外 `E:\tmp\xyai-network-workday-20261125\`。
 
 ## 本地启动

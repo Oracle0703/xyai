@@ -18,6 +18,9 @@ SEGMENT_SECONDS = 60
 RING_SECONDS = 600
 BEFORE, AFTER = 300, 120
 SEGMENT_LIMIT = 64 * 1024 ** 2
+# A capture that fills a segment is resumed within the same minute, at most
+# this many segments per capture per minute so the ring stays bounded.
+SEGMENTS_PER_SLOT = 4
 SEGMENT = re.compile(r"^([0-9]{9,12})-(client4|upstream4|upstream6)\.(pcap|stats.json)$")
 EVENT = re.compile(r"^event-([0-9]{9,12})-[0-9a-f]{16}$")
 TRACE = re.compile(r"^mtr-(client|upstream|tunnel)\.txt$")
@@ -85,6 +88,8 @@ class EvidenceManager:
         self.last_trace = {}
         self.pending = {}
         self.last_start_slot = None
+        self.slot_starts = (None, {})
+        self.refill = set()
         self.last_cleanup = None
         self.now = None
         self.last_cpu = None
@@ -254,9 +259,21 @@ class EvidenceManager:
             except OSError as exc:
                 self._error("mtr: " + str(exc))
 
-    def _start(self, now):
-        self.last_start_slot = int(now // SEGMENT_SECONDS)
+    def _start(self, now, only=None):
+        slot = int(now // SEGMENT_SECONDS)
+        if only is None:
+            self.last_start_slot = slot
+        if self.slot_starts[0] != slot:
+            self.slot_starts = (slot, {})
+        starts = self.slot_starts[1]
         for name, dev, snaplen, expression in self.plans:
+            if only is not None and name not in only:
+                continue
+            if starts.get(name, 0) >= SEGMENTS_PER_SLOT:
+                self._error("%s filled %d segments in one minute; capture resumes next minute"
+                            % (name, SEGMENTS_PER_SLOT))
+                continue
+            starts[name] = starts.get(name, 0) + 1
             path = self.ring / ("%d-%s.pcap" % (now, name))
             # Also bounded if the controlling tick is delayed or a busy hour exceeds estimates.
             count = (SEGMENT_LIMIT - 24) // (snaplen + 16)
@@ -290,9 +307,10 @@ class EvidenceManager:
         if proc.returncode or dropped is None:
             self._error(path.name + ": " + message.strip()[-190:])
         if at_packet_cap:
-            # Start a replacement segment in the same minute after a cap.
-            self.last_start_slot = None
             self.packet_cap_segments += 1
+            # tick() resumes only this capture; the others are still running.
+            if start // SEGMENT_SECONDS == now // SEGMENT_SECONDS:
+                self.refill.add(SEGMENT.fullmatch(path.name)[2])
         _write_json(path.with_suffix(".stats.json"), {
             "start": start, "end": now, "kernel_drops": dropped,
             "captured": int(captured[1]) if captured else None, "returncode": proc.returncode,
@@ -335,6 +353,9 @@ class EvidenceManager:
                 self._finish(path, now)
         if should_capture and not self.jobs and self.last_start_slot != int(now // SEGMENT_SECONDS):
             self._start(now)
+        elif should_capture and self.refill:
+            self._start(now, self.refill)
+        self.refill = set()
         for proc, deadline in list(self.running_traces):
             if proc.poll() is None and (time.monotonic() >= deadline or self.low_disk):
                 proc.kill()

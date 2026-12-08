@@ -16,6 +16,10 @@ FIELDS = ("cwnd ssthresh minrtt mss pmtu lost sacked reord_seen dsack_dups "
           "bytes_retrans unacked rto").split()
 COUNTERS = ("bytes_sent bytes_received bytes_retrans retrans_segs busy rwnd_limited "
             "sndbuf_limited rcv_ooopack data_segs_in data_segs_out reord_seen dsack_dups").split()
+# iproute2 (misc/ss.c) prints these counters only while they are non-zero.
+# "retrans" is the pair that carries retrans_segs.
+ZERO_OMITTED = ("bytes_sent bytes_received bytes_retrans data_segs_in data_segs_out busy "
+                "rwnd_limited sndbuf_limited reord_seen dsack_dups rcv_ooopack retrans").split()
 
 
 def canonical(value):
@@ -43,7 +47,7 @@ def rate(text):
     return float(match[1]) * 1000 ** (" KMGT".index(match[2].upper() or " ")) if match else None
 
 
-def parse_ss(line, pid):
+def parse_ss(line, pid, printed=()):
     if not pid or not re.search(r"\bpid=" + str(int(pid)) + r",", line):
         return None
     parts = line.split(None, 4)
@@ -60,21 +64,28 @@ def parse_ss(line, pid):
     if not cookie:  # Four-tuples alone are reused across connection lifetimes.
         return None
     data = {name: number(info.get(name)) for name in FIELDS}
-    # iproute2 omits bytes_retrans (and the retrans pair) while the
-    # counter is zero.  bytes_sent is present for the same socket, so an
-    # omitted bytes_retrans is an observed zero rather than an unknown
-    # value.  Keeping it as zero preserves the denominator and lets the
-    # first non-zero sample produce a delta.  Receive-side fields such as
-    # rcv_ooopack stay nullable because old kernels do not expose them.
-    if data["bytes_retrans"] is None and data["bytes_sent"] is not None:
-        data["bytes_retrans"] = 0.0
+    # iproute2 omits a counter while it is zero, so an omitted value is an
+    # observed zero once the counter is known to be supported: bytes_retrans
+    # is printed next to bytes_sent, the two limit timers are printed inside
+    # the busy block, and ``printed`` names counters this host's ss has
+    # already shown.  Zeros keep clean sockets in the ratio denominators and
+    # let the first non-zero sample produce a delta.  A counter that was never
+    # printed stays None (iproute2 5.x has no rcv_ooopack).
+    known = set(printed)
+    if data["bytes_sent"] is not None:
+        known.add("bytes_retrans")
+    if data["busy"] is not None:
+        known.update(("rwnd_limited", "sndbuf_limited"))
+    for name in known.intersection(FIELDS):
+        if data[name] is None:
+            data[name] = 0.0
     rtts = info.get("rtt", "").split("/")
     retrans = info.get("retrans", "").split("/")
     algo = re.search(r"\b(\w+) wscale:", line)
     data.update(src=src, sport=sport, dst=dst, dport=dport, cookie=cookie,
                 send_q=send_q, recv_q=recv_q, rtt=number(rtts[0]),
                 rttvar=number(rtts[1]) if len(rtts) == 2 else None,
-                retrans_segs=number(retrans[1]) if len(retrans) == 2 else None,
+                retrans_segs=number(retrans[1]) if len(retrans) == 2 else (0.0 if "retrans" in known else None),
                 algo=algo[1] if algo else None, app_limited="app_limited" in line.split())
     for key in ["delivery_rate", "pacing_rate"]:
         match = re.search(r"\b" + key + r" (\S+)", line)
@@ -140,6 +151,7 @@ class PassiveCollector:
         self.config = config
         self.host = HostStats(config)
         self.previous = {}
+        self.printed = set()
         self.last = None
         self.names = {}
         self.dns_failed = []
@@ -159,10 +171,14 @@ class PassiveCollector:
         errors = {}
         pid = command(["systemctl", "show", "sub2api.service", "-p", "MainPID", "--value"], errors).strip()
         raw = command(["ss", "-HtinpeO", "state", "established", "( dport = :443 or sport = :52997 )"], errors)
+        # Every socket shares one kernel and one ss, so a counter printed for
+        # any of them is supported for all of them.
+        self.printed.update(name for name in ZERO_OMITTED
+                            if name not in self.printed and re.search(r"\s" + name + ":", raw))
         groups, prefixes, families = defaultdict(list), defaultdict(list), defaultdict(list)
         sources, targets, curr, kept = defaultdict(set), {}, {}, []
         for line in raw.splitlines():
-            s = parse_ss(line, int(pid) if pid.isdigit() else None)
+            s = parse_ss(line, int(pid) if pid.isdigit() else None, self.printed)
             if not s:
                 continue
             client = s["sport"] == 52997

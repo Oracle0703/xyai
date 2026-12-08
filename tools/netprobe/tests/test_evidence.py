@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from evidence import EvidenceManager, _capture_plans
+from evidence import SEGMENTS_PER_SLOT, EvidenceManager, _capture_plans
 
 
 class EvidenceTests(unittest.TestCase):
@@ -86,6 +86,41 @@ class EvidenceTests(unittest.TestCase):
         self.assertGreaterEqual(json.loads(manifest.read_text())["until"], self.now + 180)
         self.manager.tick(self.now + 1000, False)
         self.assertIsNone(self.manager.extend(relative, self.now + 1000))
+
+    def test_capped_capture_resumes_within_the_minute(self):
+        config = {"evidence": {"capture_mode": "ring", "min_free_gib": 0,
+                               "upstream_local_addresses": ["192.0.2.4"]}}
+        started = []
+
+        def launch(command, **kwargs):
+            proc = mock.Mock(pid=5000000 + len(started), returncode=0)
+            proc.poll.return_value = None
+            proc.communicate.return_value = (b"", b"1 packet captured\n0 packets dropped by kernel\n")
+            started.append((command[command.index("-i") + 1], command, proc))
+            return proc
+
+        def fill_latest():
+            _, command, proc = started[-1]
+            cap = command[command.index("-c") + 1]
+            proc.poll.return_value = 0
+            proc.communicate.return_value = (b"", (cap + " packets captured\n0 packets dropped by kernel\n").encode())
+
+        with mock.patch("evidence.subprocess.Popen", side_effect=launch):
+            manager = EvidenceManager(self.root, config)
+            self.addCleanup(manager.close)
+            manager.tick(self.now + 5, True)
+            self.assertEqual([dev for dev, _, _ in started], ["eth0", "looped-network"])
+            for second in range(SEGMENTS_PER_SLOT):
+                fill_latest()
+                status = manager.tick(self.now + 10 + second, True)
+            # Only the full capture is resumed, and only up to the per-minute bound.
+            self.assertEqual([dev for dev, _, _ in started], ["eth0"] + ["looped-network"] * SEGMENTS_PER_SLOT)
+            started[0][2].send_signal.assert_not_called()
+            self.assertEqual(status["packet_cap_segments"], SEGMENTS_PER_SLOT)
+            self.assertEqual(status["capture_active"], 1)
+            self.assertIn("resumes next minute", status["errors"][-1])
+            manager.tick(self.now + 61, True)
+            self.assertEqual([dev for dev, _, _ in started[-2:]], ["eth0", "looped-network"])
 
     def test_disk_floor_stops_capture_and_expires_nothing(self):
         self.manager.mode = "ring"
