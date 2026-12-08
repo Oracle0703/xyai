@@ -1,5 +1,9 @@
 # Account Components
 
+## Ollama Cloud 与 Codex 压缩
+
+创建和编辑账号时分别保存 Ollama Cloud 配额模式、Codex zstd 和本地时区设置。`OllamaCloudUsageCell.vue` 按 Legacy 或 Credits 渲染额度，手工刷新仍检查 `canManageAccounts`。回归入口为同目录 `__tests__` 下的 CreateAccountModal、EditAccountModal、OllamaCloudUsageCell 用例。
+
 ## 上游分组同步
 
 `UpstreamGroupSyncButton.vue` 在创建和编辑表单预览上游名称、备注及自动同步设置。关闭计费探测会关闭自动同步。本地创建表单为受限操作员隐藏该控件，OpenAI-compatible 预设仍单独初始化和重置。

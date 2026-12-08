@@ -43,6 +43,18 @@ describe('OrganizationUsageFilters date validation', () => {
     ])
   })
 
+  it('allows filtering organization usage by Ollama Cloud', () => {
+    const { wrapper } = mountFilters(baseDraft)
+    const field = wrapper.findAll('label').find(label =>
+      label.find('.input-label').text() === 'admin.departments.platform'
+    )!
+    const select = field.getComponent(Select)
+    expect(select.props('options')).toContainEqual({ value: 'ollama_cloud', label: 'Ollama Cloud' })
+
+    select.vm.$emit('update:modelValue', 'ollama_cloud')
+    expect(wrapper.emitted('update:modelValue')).toEqual([[{ ...baseDraft, platform: 'ollama_cloud' }]])
+  })
+
   it('disables export and explains that filters are pending', () => {
     const { wrapper } = mountFilters(baseDraft, true)
 

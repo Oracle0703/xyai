@@ -885,7 +885,7 @@ func TestBulkUpdateAccountsOpenAIRequestTimezone(t *testing.T) {
 		})
 		require.NoError(t, err)
 		require.Equal(t, 2, result.Success)
-		require.Zero(t, repo.getByIDsCalls, "no OpenAI setting means no target lookup")
+		require.Equal(t, 1, repo.getByIDsCalls, "schedulability and extra updates share the Ollama pricing gate lookup")
 		require.Equal(t, 1, repo.bulkUpdateCalls)
 		require.Equal(t, "kept", repo.lastBulkUpdate.Extra["custom_note"])
 		require.NotContains(t, repo.lastBulkUpdate.Extra, enabledKey)

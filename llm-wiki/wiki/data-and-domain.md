@@ -1,5 +1,13 @@
 # 数据与领域基线
 
+## Ollama Cloud 账号与计费
+
+- 正式平台 ID 为 `ollama_cloud`。Legacy 使用 5 小时和 7 天滚动窗口，可按有效快照和窗口重置时间自动停调。Credits 使用月度信用额度，余额告警独立于滚动窗口停调。兼容旧账号的官方用量资格与刷新方式见 backend。
+- 新建或修改账号时检查可出站模型的全局基础价。空映射须有显式模型清单。请求转发前还会按实际分组、渠道与模型复核定价，支持 `:tag` 二级查价，并拦截无价模型。入口为 `account_ollama_cloud_pricing_gate.go` 与两条网关的 Ollama 定价预检。
+- `243_ollama_cloud_channel_monitor_provider.sql` 在渠道监控和请求模板的 provider 约束中加入正式平台。仓储迁移按完整文件名记账，与既有 `243_gemini_cached_contents.sql`、`243_gpt_quota_display.sql` 共存。
+- Chat Completions 转 Anthropic API Key 的 Claude 模型默认使用顶层 `cache_control: {"type":"ephemeral"}`。客户端可指定 ephemeral 对象（含 TTL）或用 `null` / `false` 关闭。缓存读、写 token 进入对应计费项。规则见 `chat_completions_cache_control.go`。
+- 已过期订单收到验签通过的支付成功回调可补单入账，查单失败时保留待支付状态。同日充值回升后再次跌破告警阈值，可重新触发低余额通知。
+
 ## 用量中的响应模型与账号错误计数
 
 - 渠道在已有 `FeaturesConfig` 中设置 `expose_response_model`，默认关闭。用户用量列表按记录的渠道读取开关，依次取 `upstream_response_model`、`upstream_model`、`model` 得到最终值；只有与用户看到的请求模型不同时才返回 `response_model`。本地账号摘要继续只含 ID 和名称。该开关无需 SQL 迁移。

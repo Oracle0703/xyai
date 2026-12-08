@@ -1,6 +1,10 @@
 # Sub2API llm-wiki 基线
 
-## 上游同步 0.2.27（提交前审核）
+## 上游同步 0.2.28（提交前审核）
+
+Composite 跨平台账号池与 Gemini 会话回放见 backend，Ollama Cloud 模式、定价与迁移见 data-and-domain，请求压缩与 Simple 分组隔离见 ops。自定义 Key 错误码、WebSocket 续链及 Claude 缓存计费的客户端变化见[本轮审核](../../docs/upstream-sync/2026-12-07-v0.2.28/review.md)。
+
+## 上游同步 0.2.27（已随 `a800c3df1` 合入本地 main）
 
 内容审核排除账户与 Prompt Risk 的入口顺序、Codex 独立上下文、`Retry-After` 下发规则见 security-and-reliability 与 backend，`gateway.retry_after_max_seconds` 见 ops。[本轮审核](../../docs/upstream-sync/2026-12-03-v0.2.27/review.md)
 
