@@ -1,6 +1,6 @@
 # 118 双向链路探针
 
-状态：2026-12-02 已完成阶段 1 修复并重新部署。118 与内网机的探针服务均运行中，Sub2API、PostgreSQL、Redis、Nginx 未重启。当前部署包为 `ab376254b7f6`，代码和 systemd 文件已在两端通过 SHA-256 校验。
+截至 2026-12-08 11:05（北京时间），118 的主采集器和 UDP 应答端均已停用；内网客户端仍在运行，124 采集器仍有新样本。三处安装包均为 `831fabe2db14`。各服务、观测窗口及源码版本见 §10。
 
 ## 1. 目标与范围
 
@@ -103,7 +103,9 @@
 
 分组：本地端口 52997 的归 `client`；对端地址属于配置的上游域名解析结果的按域名分组（默认 `chatgpt.com`、`api.openai.com`，解析结果每 15 分钟刷新）；其余 443 连接归 `other_upstream`。
 
-在旧字段之外解析：`cwnd`、`ssthresh`、`rttvar`、`minrtt`、`mss`、`pmtu`、`lost`、`sacked`、`reord_seen`、`dsack_dups`、`delivery_rate`、`pacing_rate`、`busy`、`rwnd_limited`、`sndbuf_limited`、`notsent`、`backoff`、`app_limited`、`rcv_rtt`、`rcv_space`、`rcv_ooopack`、`data_segs_in`、拥塞算法名。字段名以服务器所装 iproute2 的实际输出为准。`bytes_retrans` 在 `bytes_sent` 存在时省略表示已观测的零，接收侧 `rcv_ooopack` 等内核不支持字段才记为 null。
+在旧字段之外解析：`cwnd`、`ssthresh`、`rttvar`、`minrtt`、`mss`、`pmtu`、`lost`、`sacked`、`reord_seen`、`dsack_dups`、`delivery_rate`、`pacing_rate`、`busy`、`rwnd_limited`、`sndbuf_limited`、`notsent`、`backoff`、`app_limited`、`rcv_rtt`、`rcv_space`、`rcv_ooopack`、`data_segs_in`、拥塞算法名。
+
+运行包 `831fabe2db14` 对 `ss` 省略的计数器区分零和未知。当前行显式含 `bytes_sent` 时，缺省的 `bytes_retrans` 取零；显式含 `busy` 时，缺省的两个限窗计数取零。采集进程也会记住本机已输出过的相关计数器，后续省略时补零。没有这些依据的字段保留 `null`，例如旧版 `ss` 从未输出的 `rcv_ooopack`。
 
 每个样本按组、并在 `client` 组内按前缀输出：
 
@@ -157,6 +159,8 @@
 
 工作时段保持一个最近 10 分钟的环形缓冲。事件触发时把事件前 5 分钟到事件后 2 分钟的文件固定到该事件的证据目录，其余滚动覆盖。非工作时段不抓包。冒烟阶段若 tcpdump 在高峰占用超过一个核的 30%，改为仅事件触发后抓 120 秒。
 
+每路每段按 64 MiB 折算包数上限。某路达到上限时在段记录中标记 `at_packet_cap`，仅续开该路；每路每分钟最多 4 段，达到上限后等下一分钟再采。
+
 事件触发时同时运行 `mtr`（同类目标 10 分钟内只跑一次，同时最多 3 个）：
 
 - 到受影响的上游地址，TCP 443 模式。
@@ -172,9 +176,11 @@
 1. 已确认的事实（计数器与探针数值）。
 2. 有证据支持的初步归因（事件标签及依据）。
 3. 无法确认的部分（缺少的数据，例如未配置额定容量、无对端数据）。
-4. 采集质量：连接采样覆盖率（各连接重传增量之和与系统 `RetransSegs` 增量的对账）、探针缺失时段、时钟偏移、抓包内核丢包数。
+4. 采集质量：同一时段内，已采业务连接重传段增量与全机 TCP 重传段增量之比（`socket_to_host_retrans_ratio`）、探针缺失时段、时钟偏移、抓包内核丢包数。连接数和字节数的采样覆盖率仍未知。
 
 与请求对齐（不改网关）：操作者用只读 SQL 从 `usage_logs` 导出 `created_at`、`duration_ms`、`first_token_ms`、`ip_address`、`model`、`upstream_model`、`stream`、`account_id`、`request_id` 为 CSV，`report.py --usage-csv` 把慢请求与同时间窗、同客户端前缀的链路事件并排列出。请求时间窗按“`created_at` 为结束时刻，向前 `duration_ms`”近似，实施时核对 usage 记录的写入时机。采集器自身不连接数据库。
+
+在 Python 3.8 下可直接读取 psql 输出的 `+08` 时区和省略末尾零的小数秒。带分钟的时区偏移应写为 `+05:30`。
 
 ## 6. 数据与目录
 
@@ -195,6 +201,8 @@
 
 配置项：采样间隔、工作时段、上游域名列表、接口名、各接口各方向额定容量（未知时留空）、irtt 方式与对端、探针开关、抓包模式（环形、仅触发、关闭）、保留期、磁盘下限、下表阈值。
 
+PMTU 判定优先使用配置的 `tunnel_mtu`，未配置时取该条探针记录的 `interface_mtu`。仅当探测成功、结果精确且确认值低于有效参考值时，标记 `possible_mtu_below_reference`；没有参考值的旧记录跳过此判定。
+
 | 阈值 | 起始值 |
 | --- | --- |
 | 重传字节占比（1 分钟，且重传不少于 32 KiB、发送不少于 64 KiB） | 预警 0.5%，严重 2% |
@@ -209,7 +217,7 @@
 
 这些是起始值，运行一周后按基线调整。阈值只用来圈出待查窗口，不等于根因。
 
-本轮连续运行，原始指标、探针与事件证据默认滚动保留 3 天。小时指标和每日探针文件从最后写入算起，事件证据另设 20 GiB 上限，日报长期保留。遇到慢请求立即记下北京时间和请求 ID，在证据滚动前分析。首轮观察 48–72 小时，覆盖至少两个完整工作日和实际异常；未复现时继续观察。可用磁盘低于 10 GiB 时停止采集并写入事件，不做保留期之外的删除。
+采集器运行期间，原始指标、探针与事件证据默认滚动保留 3 天。小时指标和每日探针文件从最后写入算起，事件证据另设 20 GiB 上限，日报长期保留。遇到慢请求立即记下北京时间和请求 ID，在证据滚动前分析。首轮观察目标为 48–72 小时，覆盖至少两个完整工作日和实际异常。可用磁盘低于 10 GiB 时停止采集并写入事件，不做保留期之外的删除。
 
 ## 8. 资源与安全约束
 
@@ -252,7 +260,7 @@ for script in tools/netprobe/*.sh; do bash -n "$script" || exit 1; done
 
 单元测试必须覆盖：
 
-- `ss` 行解析：字段齐全、字段缺失记为 null、IPv4 映射地址、`backoff` 与 `app_limited` 出现和不出现。夹具取自真实输出，地址替换为文档保留地址段。
+- `ss` 行解析：字段齐全、已知计数器省略时补零、无法判断的字段保留 null、IPv4 映射地址、`backoff` 与 `app_limited` 出现和不出现。夹具取自真实输出，地址替换为文档保留地址段。
 - 增量计算：连接消失、计数器回绕、首个样本。
 - 按前缀聚合与单客户端、多客户端判定。
 - irtt 结果换算：方式 A、方式 B 下方向不反；连续丢包长度。
@@ -269,17 +277,31 @@ for script in tools/netprobe/*.sh; do bash -n "$script" || exit 1; done
 
 丢包、延迟的故障注入（`tc netem`）只在非生产主机的网络命名空间里做，不在 118 上做。
 
-最近结果（截至 2026-12-02，北京时间）：
+**现场状态（2026-12-08 11:03–11:05，北京时间）**
+
+| 测点 | 服务与自启 | 现场数据与配置 |
+| --- | --- | --- |
+| 118 | `xyai-netprobe.service`、`xyai-netprobe-responder.service` 均为 `inactive/disabled`，主 PID 均为 0 | 12 月 7 日 17:47:51 停用。`/var/lib/xyai-netprobe/data/summary.json` 的最后更新时间与停用时间一致，状态为 `stopped`。应答端配置端口为 UDP 2112，本次核验无监听。 |
+| 内网客户端 | `xyai-netprobe-client.service` 为 `active/enabled`，12 月 2 日 10:32:13 启动，重启 0 次 | 模式 B，目标为 118 的 UDP 2112 和 HTTP 52997 的 `/health`。12 月 8 日 10:54:06–11:04:06 的已有记录中，健康检查 60/60 返回 HTTP 200；10 次 irtt 会话均为 `session_failed`。该窗口无有效双向丢包率。 |
+| 124 | `xyai-netprobe.service` 为 `active/enabled`，12 月 3 日 21:28:27 启动，重启 0 次。未安装 responder 或 client 单元 | 原计划对照至 12 月 4 日 21:28。12 月 8 日 11:04:16 的 `summary.json` 仍为 `running`，累计 26,275 个样本；11:04:36 有完整指标，11:05:20 有 ICMP 记录。 |
+
+118 与 124 的采集器配置均为工作日 09:00–19:00 每 5 秒、其余每 30 秒，隧道接口 `looped-network`，PMTU 配置参考值 1450。两台均配置 TLS、ICMP、PMTU 和工作时段环形抓包，保留 3 天、证据上限 20 GiB、可用空间下限 10 GiB。118 的这些参数是停用时保留的配置。两台采集器的 `irtt.mode=disabled` 仅表示采集器本身不发起 UDP 会话；方式 B 的发起方在内网。
+
+三处 `BUILD` 均记录包号 `831fabe2db14`。118 的程序和 systemd 清单分别通过 10/10、2/2 项校验，内网客户端分别通过 2/2、1/1 项。124 的程序清单通过 10/10 项；该机没有 systemd 清单，已单独比对服务单元与 124 安装包中的文件，SHA-256 一致。
+
+**运行包与源码。** 118 和 124 的 `BUILD` 记录了部署时的 Git 基线 `e777ad2cb`。部署时的工作区修复保存于 stash 快照 `5dbb17661`，现归档在探针提交 `01ff14957`。使用 §13 所列 SHA-256 的原 Linux amd64 二进制，按部署规则对 28 项文件复算，该提交得到现场包号 `831fabe2db14`；其父提交（GitHub `main` 基线 `51321e10d`）得到 `fc900f73fa68`。归档版本的 40 项探针测试在 CPython 3.8.20 和 3.11.0 上分别通过。
+
+**历史验收（2026-12-02，北京时间）**
 
 - 基线环境 Ubuntu 20.04、Python 3.8.10、iproute2 5.5.0。安装 irtt 0.9.0，沿用 mtr 0.93。连接按 sub2api.service 主 PID 筛选。IPv4 映射地址先还原，再按 /24 汇总。
 - 2026-12-02 修复了省略的零重传计数、首次重传增量、11 个五秒采样的持续窗口、接收方向无证据时的方向事件、MTU 标签、Python 3.8 的 `+08` 时间解析、抓包包数上限标记和重复事件证据复用。完整本地测试 34 项通过，Ubuntu 20.04 临时包冒烟通过。
-- 当前包 `ab376254b7f6` 来自基线 `2dca63e953a9f5f1c1e9210a92ebdf3d55b31bdb`。`/opt/xyai-netprobe/SHA256SUMS` 和 `SYSTEMD-SHA256SUMS`、内网机对应清单均通过。Linux amd64 `irtt-private` SHA-256 为 `73b59a092ab3bf928ca748121f86f2c86c9b9457fc947d237f767db980ed69cf`。
+- 当时验收包 `ab376254b7f6` 的基线为 `2dca63e953a9f5f1c1e9210a92ebdf3d55b31bdb`。118 和内网机的程序、服务单元清单均通过。该次验收记录的 Linux amd64 `irtt-private` SHA-256 为 `73b59a092ab3bf928ca748121f86f2c86c9b9457fc947d237f767db980ed69cf`。
 - 重新部署后，118 主采集器与受限 UDP 应答端、内网客户端均为 active，NRestarts=0。118 的四个业务服务 PID、启动时间和重启计数与部署前一致。内网机最新双向会话中 c2s、s2c 各发送 600 个包，当前会话均为 0 丢包，/health 返回 200。
 - 初始部署阶段的 22 项单元测试在本地及 118 Python 3.8 下通过。正式包在临时目录运行约 92 秒后退出，18 个采样、每次 15–18 个客户端前缀、四个方向均有实际字节增量。9 段抓包内核丢弃为 0。IPv4 TLS 成功 12 次，7 次有相同远端、本地地址的业务连接佐证，5 次缺少同路由佐证；IPv6 的 12 次 TLS 探测未成功。该窗口只提供短时可达性与抓包质量证据。
 - 初始部署阶段的内网侧首轮（15:21:30–15:22:31）c2s 发 600 个丢 1 个，s2c 发 599 个丢 0 个，方向未知 0 个，RTT P50 35.85 ms、P95 38.60 ms。首次导出窗口 /health 8/8 成功。以上只代表此探针机和这次窗口。含客户端对照工具和应答端在内的本地全量测试 28 项通过。
 - 118 启用后 10 分钟复核（15:23:44）：120 个被动样本，30 个已结束抓包段的内核丢弃计数为 0；采集进程平均占单核约 3%，cgroup 内存约 381 MiB（含文件缓存），重启 0 次。四项业务服务的主 PID、启动时间及 NRestarts 均与启用前匹配。IPv6 组 TCP 建连 82 次超时，IPv4 TLS 84 次成功（61 次有同路由业务佐证）；需与实际 IPv4/IPv6 业务路径核对再判断影响。
-- 已启用采集、TLS、隧道下一跳 ICMP、PMTU 和工作时段包头环形缓冲。内网端以专用普通用户运行 `xyai-netprobe-client.service`，访问业务入口的 /health 并向 118 发起 irtt。118 使用独立 `xyai-netprobe-responder.service`，仅绑定 eth0 对应地址，通过单条 IPv4 来源 /32 规则与 HMAC 限制应答端。软件包自带的 irtt.service 安装时默认启动，部署时已停止并禁用，此后只启用上述受限应答端。MTR 仅向明确配置的目标运行，启动配置允许隧道外层对端。
-- 样本中缺失的乱序计数字段记 null。u2s 可用证据取决于该字段和事件抓包。时钟同步状态不确定时，用单机时长与包序号；跨机精确先后顺序留待验证。首个采集日结束后可从实际文件统计数据量。
+- 当时已启用采集、TLS、隧道下一跳 ICMP、PMTU 和工作时段包头环形缓冲。内网端以专用普通用户运行 `xyai-netprobe-client.service`，访问业务入口的 /health 并向 118 发起 irtt。118 当时使用独立 `xyai-netprobe-responder.service`，仅绑定 eth0 对应地址，通过单条 IPv4 来源 /32 规则与 HMAC 限制应答端。软件包自带的 irtt.service 在部署时停止并禁用。MTR 仅向明确配置的目标运行，启动配置允许隧道外层对端。
+- 该次验收使用的旧版 `ss` 未输出 `rcv_ooopack`，样本中对应值为 null。u2s 可用证据取决于该字段和事件抓包。时钟同步状态不确定时，用单机时长与包序号；跨机精确先后顺序留待验证。
 
 ## 11. 易错点
 
@@ -292,7 +314,7 @@ for script in tools/netprobe/*.sh; do bash -n "$script" || exit 1; done
 7. 丢包本身就限速，与带宽无关。按 Reno 模型近似，RTT 130 ms、丢包 0.04% 时单连接上限约 5 Mbps；实际取决于拥塞算法，以 `s2u` 连接的 `delivery_rate` 实测为准。
 8. `tcp_slow_start_after_idle` 开启时，复用的上游连接空闲后拥塞窗口会重置。RTT 130 ms 下重新上传 1 MB 请求体约需 7 个往返，接近 1 秒。这是“上传慢”的一种既非丢包也非带宽的解释，本项目只记录该值，不修改。
 9. IPv4 与 IPv6 必须分开统计。11-24 已确认 IPv6 新建连接存在 SYN 无响应后回退。
-10. 相邻采样会漏掉在一个采样间隔内建立并关闭的连接，用系统计数器对账并在日报里给出覆盖率。
+10. 在相邻两次采样之间建立并关闭的连接会漏采。日报中的重传段对账口径见 §5.5。运行包 `831fabe2db14` 若遇到缺少 TCP 信息的短行，补零可能使下次字节增量偏大；流量总量应查接口计数。
 11. `usage_logs.first_token_ms` 包含转发准备和上游等待，不是链路指标（见 `llm-wiki/wiki/ops.md`「OpenAI 首字耗时排查」）。
 12. `mtr` 中间某跳丢包而末跳不丢，是该跳对探测包限速，不是真实丢包。
 13. 跨主机对齐依赖时钟。时钟偏移超过 1 秒时，日报必须标注，跨主机的先后顺序结论不可用。
@@ -325,7 +347,7 @@ for script in tools/netprobe/*.sh; do bash -n "$script" || exit 1; done
 | `tools/netprobe/xyai-netprobe.service`、`xyai-netprobe-responder.service`、`xyai-netprobe-client.service` | systemd 单元 |
 | `tools/netprobe/tests/` | 单元测试与夹具 |
 
-Python 采集器只用标准库，兼容 Python 3.8。irtt-private 是独立的 Go 小程序，按同目录 go.mod、go.sum 固定依赖，用 irtt 0.9.0 库从私密文件读取 HMAC，系统进程参数只出现文件路径。Linux amd64 二进制 SHA-256 为 `73b59a092ab3bf928ca748121f86f2c86c9b9457fc947d237f767db980ed69cf`。可以参考仓库外的旧 `monitor.py`，但不照搬：它的结束时间是固定的、抓包不设上限、客户端组只取最大 RTT。
+Python 采集器只用标准库，兼容 Python 3.8。irtt-private 是独立的 Go 小程序，按同目录 go.mod、go.sum 固定依赖，用 irtt 0.9.0 库从私密文件读取 HMAC，系统进程参数只出现文件路径。`irtt-private/build.sh` 固定使用 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0`。包 `831fabe2db14` 使用的二进制 SHA-256 为 `73b59a092ab3bf928ca748121f86f2c86c9b9457fc947d237f767db980ed69cf`；重新编译时，Go 工具链及嵌入的 Git 版本信息会影响散列值。可以参考仓库外的旧 `monitor.py`，但不照搬：它的结束时间是固定的、抓包不设上限、客户端组只取最大 RTT。
 
 ### 方式 B 的取数与回退
 
@@ -341,7 +363,7 @@ Python 采集器只用标准库，兼容 Python 3.8。irtt-private 是独立的 
 - 用带凭据的 HTTP 请求探测 OpenAI：有计费与账号风控风险，建连加 TLS 握手已足够反映链路。
 - 用组内最大 RTT 代表客户端方向：见 §11 第 3 条。
 
-## 15. 本轮运行条件
+## 15. 首轮部署条件（历史）
 
 1. 客户端侧是 24 小时在线的内网 Smokeping 主机，已通过专用 SSH 公钥登录并实测 eth0 入站源地址，采用方式 B。本机专用私钥及两端的 irtt 共享密钥分别保管。
 2. 用户确认公网额定容量为上下行合计 2000 Mbps。eth0 以同一采样间隔 (RX + TX) × 8 / 秒数 / 2,000,000,000 计算共享利用率。隧道、外层接口和公司出口容量未知。
