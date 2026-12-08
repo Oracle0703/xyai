@@ -221,7 +221,10 @@ def classify_window(samples, probes, config):
                     "family": p.get("family"), "syn_retrans_host": total(delta, "TcpExt.TCPSynRetrans")}, p.get("target"))
         if p.get("kind") == "pmtu" and p.get("exact") and p.get("ok") and p.get("max_confirmed_ip_bytes"):
             mtu = p["max_confirmed_ip_bytes"]
-            if mtu < config.get("tunnel_mtu", 1450):
+            # The path should carry what the tunnel interface advertises;
+            # a configured tunnel_mtu replaces that reference.
+            reference = config.get("tunnel_mtu") or p.get("interface_mtu")
+            if reference and mtu < reference:
                 add("s2u", "pmtu", {"pmtu_below_reference": True, "confirmed_ip_bytes": mtu,
-                    "reference_tunnel_mtu": config.get("tunnel_mtu",1450)}, p.get("target"))
+                    "reference_tunnel_mtu": reference}, p.get("target"))
     return events

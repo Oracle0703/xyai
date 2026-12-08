@@ -328,7 +328,8 @@ class ProbeRunner:
                 if re.search(r"message too long|frag needed|packet too big", out, re.I):
                     return "too_big"
                 return "unknown"
-            yield dict(row("pmtu", target=address, family=version), **search_pmtu(max_size, ping))
+            yield dict(row("pmtu", target=address, family=version, interface_mtu=max_size),
+                       **search_pmtu(max_size, ping))
 
     def irtt(self, server=False):
         args = udp_args(self.udp, self.side, server)

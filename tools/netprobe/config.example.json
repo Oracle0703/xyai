@@ -1,6 +1,7 @@
 {
   "public_interface": "eth0",
   "public_combined_mbps": 2000,
+  "tunnel_mtu": null,
   "interfaces": [
     "eth0",
     "eth1",
