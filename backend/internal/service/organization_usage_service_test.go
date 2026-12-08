@@ -57,6 +57,7 @@ func TestOrganizationUsageServiceSummary_NormalizesShanghaiRangeAndPagination(t 
 		StartDate:    "2026-01-01",
 		EndDate:      "2026-01-31",
 		Organization: OrganizationXunyou,
+		Filters:      OrganizationUsageDepartmentFilters{Platform: PlatformOllamaCloud},
 		Q:            " DEV@ ",
 		Page:         2,
 		PageSize:     10,
@@ -67,6 +68,7 @@ func TestOrganizationUsageServiceSummary_NormalizesShanghaiRangeAndPagination(t 
 	require.Equal(t, time.Date(2025, 12, 31, 16, 0, 0, 0, time.UTC), repo.summaryParams.StartTime)
 	require.Equal(t, time.Date(2026, 1, 31, 16, 0, 0, 0, time.UTC), repo.summaryParams.EndTime)
 	require.Equal(t, "DEV@", repo.summaryParams.Q)
+	require.Equal(t, PlatformOllamaCloud, repo.summaryParams.Filters.Platform)
 	require.Equal(t, OrganizationUsageRange{StartDate: "2026-01-01", EndDate: "2026-01-31"}, got.Range)
 	require.Equal(t, OrganizationUsagePagination{Total: 21, Page: 2, PageSize: 10, Pages: 3}, got.Pagination)
 }

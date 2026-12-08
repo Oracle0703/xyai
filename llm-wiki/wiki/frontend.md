@@ -1,5 +1,11 @@
 # 前端知识基线
 
+## 账号、代理与用户管理
+
+- Ollama Cloud 账号支持 Legacy 与 Credits、月度信用额度和默认模型清单。用量单元格按账号模式显示，手工刷新仍由本地 `canManageAccounts` 控制。OpenAI OAuth / Setup Token 的创建、编辑表单可单独设置 Codex zstd，账号时区改写仍使用本地开关。
+- CC-Switch 导入 Codex 时可选择 HTTP 流式或 WebSocket，配置写入 `supports_websockets`。代理列表和选择器支持主机名/IP 搜索。管理端用户用量排序按服务端全量结果分页，移动端用户菜单适配窄屏。
+- 组织用量报表的平台筛选包含 `ollama_cloud`，前端选项与服务端过滤共用同一平台值。
+
 ## 账号弹窗的代理计数与权限
 
 - `AccountsView.vue` 为完整管理员通过 `getAllWithCount()` 读取代理及绑定账号数。打开创建、编辑、批量编辑弹窗以及创建成功时刷新。异步结果以已成功应用的请求序号判定，新请求失败时仍可采用较早的成功结果。
@@ -441,7 +447,7 @@ API 模块分布:
 - 账号 action menu 对可复制的静态凭据账号提供一键复制, 调用 `POST /admin/accounts/:id/duplicate`; API client 为同一账号复用 session-scoped `Idempotency-Key`, 只有成功后才清理 key, 让网络重试可恢复同一个副本。复制成功后刷新列表; shadow 与旋转凭据账号不显示该入口。
 - `AccountsView.vue` 的 `scheduler_score` 默认隐藏; 前端只在列可见时传 `include_scheduler_score=1`, 避免账号列表默认触发高成本调度分计算。
 - `AccountsView.vue` 为 OpenAI API Key 账号展示 `UpstreamBillingRateCell.vue`, 显示账号自动探测状态、全局开关、最近倍率/时间、下次 probe 和 stale 状态, 并支持单个/批量探测；全局周期设置位于 `SettingsView.vue`。`CreateAccountModal.vue` 默认开启新账号自动探测并等待首次 probe, 但继续保留本地 OpenAI-compatible provider preset/base URL/endpoint capability 构建。账号名称仅在上游 URL 可安全解析时提供外链。Stripe 支付 SDK 改为在支付组件内动态 import, 不得重新放回首屏 vendor bundle。
-- Ollama Cloud eligible 账号在 `AccountUsageCell.vue` / `OllamaCloudUsageCell.vue` 展示官方 5 小时、7 天、余额和模型窗口；`OllamaCloudUsageSettings.vue` 负责保存/删除 web session、账号级自动刷新和手工刷新。全局开关与 15-1440 分钟间隔位于 `SettingsView.vue`, 默认关闭；UI 不回显 session 明文。
+- Ollama Cloud eligible 账号在 `AccountUsageCell.vue` / `OllamaCloudUsageCell.vue` 按模式展示 Legacy 的 5 小时、7 天窗口或 Credits 的月度信用信息；`OllamaCloudUsageSettings.vue` 负责保存/删除 web session、账号级自动刷新和手工刷新。全局开关与 15-1440 分钟间隔位于 `SettingsView.vue`, 默认关闭；UI 不回显 session 明文。
 - `PaymentStatusPanel.vue` 在 Alipay precreate 返回 QR/URL 时通过 `alipayDeepLink.ts` 生成支付宝 App/Universal Link, 移动端可直接拉起并保留二维码回退；只允许 `alipay:` 和受信 `https://qr.alipay.com` / `https://render.alipay.com/p/s/i` 目标, 其他值不生成深链。
 - `DataTable.vue` 默认仅在桌面行数大于 `virtualizeThreshold`(默认 100)时启用虚拟化, 小列表全量渲染以避免可变行高滚动补偿抖动; 虚拟行高缓存用 `rowKey` 而不是 index。分页/筛选换成不同 row identity 集合时必须清理旧 element/size cache, 仅同一组稳定 row key 或同一批对象的纯重排可复用缓存; duplicate/缺失 key 要保守失效。账号表显式使用阈值 50。修改虚拟化时要保持 mobile 非虚拟化、stable sort 和 exposed virtualizer/swipe selection 合同。
 - `Select.vue` 的 teleported dropdown 必须保留 8px viewport padding, `left`/`minWidth`/`maxWidth` 都按当前视口可用宽度收敛；窄屏不能因 200px 首选最小宽度溢出。`GroupOptionItem.vue` 的 description 保留换行、允许任意长词断行并最多显示 3 行。

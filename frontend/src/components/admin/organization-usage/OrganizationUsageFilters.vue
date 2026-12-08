@@ -217,7 +217,7 @@ const departmentOptions = computed(() => {
 })
 const platformOptions = computed(() => [
   { value: 'all', label: t('admin.departments.allPlatforms') },
-  ...[['openai', 'OpenAI'], ['anthropic', 'Anthropic'], ['gemini', 'Gemini'], ['antigravity', 'Antigravity'], ['grok', 'Grok'], ['kimi', 'Kimi'], ['zhipu', 'Zhipu'], ['deepseek', 'DeepSeek'], ['minimax', 'MiniMax'], ['opencode_go', 'OpenCode Go'], ['kiro', 'Kiro']].map(([value, label]) => ({ value, label })),
+  ...[['openai', 'OpenAI'], ['anthropic', 'Anthropic'], ['gemini', 'Gemini'], ['antigravity', 'Antigravity'], ['grok', 'Grok'], ['kimi', 'Kimi'], ['zhipu', 'Zhipu'], ['deepseek', 'DeepSeek'], ['minimax', 'MiniMax'], ['opencode_go', 'OpenCode Go'], ['kiro', 'Kiro'], ['ollama_cloud', 'Ollama Cloud']].map(([value, label]) => ({ value, label })),
   { value: 'unknown', label: t('admin.departments.unknownPlatform') }
 ])
 

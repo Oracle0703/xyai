@@ -1,5 +1,13 @@
 # 后端知识基线
 
+## Composite 账号池与协议转发
+
+- `composite_route_resolver.go` 可将同一模型的多平台账号解析为候选池。调度保留粘性、优先级与负载选择。依本次选中的实际平台执行渠道映射和计费。支持多种上游协议的账号优先使用入站协议，其他可兼容文本入口在 Chat Completions、Responses、Messages 之间转换。各端点的准入条件见 `server/routes/gateway.go` 和 `handler/composite_pool_attempt_policy.go`。
+- Responses 子路径在本地请求归档后校验，合法普通请求继续进入 RequestIntercept 与上游分发。原生 `input_tokens` 执行后结束 Gin 链，不兼容平台返回 404。OpenAI 原生 HTTP 在插件未接手后执行 Codex zstd，Token Analysis 继续记录实际传输方式。
+- Codex 入口保留本地 guardian、cloud_threads 等独立消息白名单。普通 Responses 转发由上游识别无 call_id 的 ExternalMessage，保留 namespace 和 item id；compact 或需扁平化的 OAuth 路径按目标协议去除 namespace，仍保留 id。入口放行和最终出站整形应分别验证。
+- Gemini 账号可经 `/v1/responses` 回放 `previous_response_id`。缓存记录同时校验用户和 API Key，默认有效 24 小时。搜索选项可映射到 Gemini，`groundingMetadata` 转为三类入站协议各自的结构化搜索和引用。入口见 `gemini_responses_compat_service.go`、`gemini_responses_state.go` 和 `gemini_grounding.go`。
+- GPT Image 2.6 的 generations 接受 `images`/`image`、`mask` 与 `markup`，输入图片纳入审核。edits 在上游 404/405 时可回退 generations。本地 `/image-gen` 页面继续使用既有历史和 Key 偏好。
+
 ## Responses 回退与内容审核队列
 
 - 内容审核排除账户（0.2.27）：`service/content_moderation_accounts.go` 提供 `IsAccountExcluded`、`ShouldDeferForAccountExclusion`、`SearchAccounts` 与编译后的范围快照（`moderationCompiledScope`，随运行时快照按配置哈希复用）；`handler/content_moderation_account_gate.go` 在各网关入口选号后执行被推迟的审核。`securityaudit.Request` 增加 `AccountID`、`SkipLegacy`，与本地 `PromptRiskJudgeHeader` 并存。本地 `replaceRuntimePromptRiskConfig`/`replaceRuntimeRiskControlEnabled` 重建快照时必须带上 `compiled`、`evalDigest`。`ContentModerationService.Stop` 结束后台 worker 并等待运行时刷新，测试用 `t.Cleanup(svc.Stop)`。入口顺序与 Prompt Risk 的关系见 security-and-reliability。
@@ -373,7 +381,7 @@ OAuth token refresh 使用按账号 ID 递增的游标分页, 每页默认 `cand
 - OpenAI Agent Identity 账号使用 `auth_mode=agentIdentity`, 凭据包含 PKCS#8 Ed25519 `agent_private_key`、`agent_runtime_id` 和运行期 `task_id`。缺失 task 时按账号串行注册; 上游判定 task 失效时单次恢复并持久化新 task, 随后使旧 WS 连接失效。account test、quota 查询、usage 查询及 HTTP/WS gateway 都支持该认证模式; quota reset credit 明确不支持。私钥和其他 secret 在管理端 DTO 中剥离; 上游错误、日志与 ops 输出还会防御性脱敏 runtime/task ID、assertion 及可能回显的凭据值。
 - `POST /api/v1/admin/accounts/:id/duplicate` 只复制 API Key、upstream、Bedrock、service account 等静态凭据账号。账号、精确 groups priority 和 scheduler outbox 在同一事务创建; 新账号固定 `schedulable=false`, 不复制 quota、capability probe、cache 或临时调度等运行态。提供 `Idempotency-Key` 时以 admin actor + source account + key 建立恢复身份, 模糊提交结果只做只读恢复、不重复创建; credential shadow 和 OAuth/Agent Identity 等旋转凭据账号直接拒绝。
 - 所有 API Key 平台账号都可启用 upstream billing probe: 设置与单个/批量 probe 路由位于 `/api/v1/admin/accounts/upstream-billing-probe/*` 和 `/:id/upstream-billing-probe`; snapshot 存入账号 `extra.upstream_billing_probe`, 调度可按上游倍率参与成本评分。创建/批量编辑 DTO 的 `ProbeEnabled` 决定账号是否参加自动探测, 创建端可在成功后立即 probe。非 OpenAI 官方根域账号不发送 Sub2API billing 请求而记录 `unsupported`；`upstream_billing_rate_sync_enabled` 只能随 probe 使用, 以 CAS 同步上游 `resolved_rate_multiplier`, 并与人工倍率修改互斥。API Key 自省入口 `GET /v1/sub2api/billing` 只返回当前 key 的计费倍率合同。
-- Ollama Cloud 官方用量仅适用于 endpoint 为 `ollama.com` 的 OpenAI/Anthropic API Key 账号。管理路由位于 `/api/v1/admin/accounts/:id/ollama-cloud-usage` 及其 session/auto-refresh/refresh 子路由, 全局设置由 `/api/v1/admin/accounts/ollama-cloud-usage/settings` 管理。服务通过账号代理读取官方 settings HTML, 只把解析后的 plan、5 小时/7 天窗口、余额和模型用量 snapshot 写入 `account.extra`, 不改变账号调度状态。自动刷新默认全局关闭, 由模型请求记录 latest requested time 后触发: `debounce_minutes` 默认 1、限制 1-60, 连续请求最长等待 `interval_minutes` 默认 60、限制 15-1440；无新请求的账号不轮询。多实例使用 leader lock, 候选扫描按 due 时间推进并保留最低抓取量, 单周期最多 20 个账号、并发 4；手工刷新同账号 30 秒限一次。
+- Ollama Cloud 官方用量要求 API Key 类型和官方 HTTPS 地址，接受正式 `ollama_cloud` 与六类 legacy 宿主（OpenAI、Anthropic、Kimi、Zhipu、DeepSeek、MiniMax）。管理路由位于 `/api/v1/admin/accounts/:id/ollama-cloud-usage` 及其 session/auto-refresh/refresh 子路由, 全局设置由 `/api/v1/admin/accounts/ollama-cloud-usage/settings` 管理。服务通过账号代理读取官方 settings HTML, 只把解析后的 plan、5 小时/7 天窗口、余额和模型用量 snapshot 写入 `account.extra`。正式平台的 Legacy 阈值另外按有效窗口快照计算停调。自动刷新默认全局关闭, 由模型请求记录 latest requested time 后触发: `debounce_minutes` 默认 1、限制 1-60, 连续请求最长等待 `interval_minutes` 默认 60、限制 15-1440；无新请求的账号不轮询。多实例使用 leader lock, 候选扫描按 due 时间推进并保留最低抓取量, 单周期最多 20 个账号、并发 4；手工刷新同账号 30 秒限一次。
 
 管理端子管理员权限:
 

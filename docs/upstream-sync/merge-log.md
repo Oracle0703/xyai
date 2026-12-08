@@ -2432,3 +2432,14 @@ git log --oneline d515c3045ce8..eb2b8632ded6
 | 冲突 | 后端 content_moderation_handler.go、openai_gateway_handler.go、coordinator_legacy.go、prompt_types.go、content_moderation.go、content_moderation_runtime_cache_test.go、openai_gateway_forward.go，前端 RiskControlView.vue；完整路径见本轮审核 |
 | 处理 | 保留 Prompt Risk 接口与面板、judge 回环头、Token Analysis 传输标记。采用上游排除账户、`Retry-After` 下发、连接重置重放和 `agent` 独立上下文归一化；排除账户同时豁免 Prompt Risk（本轮合并裁决），本地 `agent/browser_tabs` 分支与 `copyFailoverRetryAfter` 由上游取代 |
 | 验证 | Go 三套 tag 全量、增量与全量 Go lint、前端 3855 项、ESLint、类型检查、生产与 embed 构建通过。本机无 Docker，仓储数据库用例被跳过，独立 PostgreSQL / Redis 与启动健康检查未执行，见[本轮审核](2026-12-03-v0.2.27/review.md) |
+
+## 2026-12-07 · 0.2.28
+
+| 项目 | 记录 |
+| --- | --- |
+| 工作分支与第一父 | `feature/hy/10246_merge_sub2api_228`，本地 `main@51321e10decdeb4e6913b484f3a334ae70f2e59f` |
+| 上游分支与提交 | `Wei-Shaw/sub2api main@aa5d53fe81509314f371d53e3b3aa6495ac88b00`（0.2.28） |
+| 合并提交 | 提交前待审核，`MERGE_HEAD` 保留指定上游 SHA |
+| 文本冲突 | 后端 apicompat/types.go、routes/gateway.go、service/admin_account.go、service/openai_plugin_transport.go；前端 OllamaCloudUsageCell.vue、CreateAccountModal.spec.ts、EditAccountModal.spec.ts。完整路径和裁决见本轮审核 |
+| 处理 | 采用跨平台账号池、Ollama Cloud、压缩、缓存和 WebSocket 续链合同。保留本地归档/拦截、传输标志、时区、受限角色与 Codex 入口白名单，为组织报表补齐新增平台筛选 |
+| 验证 | 三方消息矩阵、前端 3916 项、Go 全量验证及隔离 PG/Redis 的结果、首轮波动和平台限制见[本轮审核](2026-12-07-v0.2.28/review.md) |

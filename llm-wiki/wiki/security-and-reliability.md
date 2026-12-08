@@ -1,5 +1,12 @@
 # 安全与可靠性基线
 
+## Key 错误、续链与降载
+
+- 自定义 API Key 格式不合法、太短或已占用均返回 HTTP 400、`API_KEY_UNAVAILABLE`。客户端按统一结果提示重选 Key。
+- OpenAI WebSocket 和 HTTP 桥接遇到无法解析、已过期的 `previous_response_id` 或无法复原的上下文，显式报错或以 1008 关闭，客户端应携完整上下文重发。新轮次遇用户并发上限可有界排队，最长 60 秒。
+- 上游容量降载返回超过单次 8 秒等待上限的 `Retry-After` 时，非号池账号立即切换；下发容量错误剥离长等待头，可重放的 WS 轮次保留同账号重试。OpenAI SSE 断流熔断按账号和代理共同隔离。
+- 内容安全审计扫描会剥离已校验的内联 Base64 图片载荷。OpenAI Responses 终态 output 有项目但只有思考内容时，即便带 usage 也按空回复处理；空数组带 usage 仍有兼容分支。非流式 JSON 即使错误标为 SSE 也提取用量。
+
 ## 风控结果与账号调度
 
 - 内容审核排除账户（`content_moderation_config.excluded_account_ids`，上限 2000）：配置后且请求在内容审核范围内（启用、`mode≠off`、分组与模型命中，`ShouldDeferForAccountExclusion`）时，入口不在选号前执行内容审核，推迟到选号后由 `handler/content_moderation_account_gate.go#rejectSelectedAccountIfModerated` 执行。选中排除账户直接放行；切换到普通账户时补做，普通账户的结果在同一请求内复用。拦截发生在选号之后：选号取得的账号槽位由闸门释放，已计入的 RPM 与预占额度不回滚（上游发布说明）。WS 后续轮带绑定账户直接进 `Check`，故障切换重放由 `resetWSRetryAccountModeration` 重建待审上下文。独立 Prompt Audit（`securityaudit` 引擎）不受排除账户影响，仍在入口执行。

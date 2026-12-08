@@ -1,5 +1,18 @@
 # 运维, 配置与验证基线
 
+## 压缩、分组隔离与 WebSocket 桥接
+
+| 入口 | 生效条件与默认行为 |
+| --- | --- |
+| `gateway.upstream_gzip_request_hosts` / `GATEWAY_UPSTREAM_GZIP_REQUEST_HOSTS` | 默认空。支持主机名与 `*.example.com`。原生 HTTP transport 对可重放、未编码、16 KiB 至 64 MiB 的 JSON 尝试 gzip，压缩后的长度须低于原长度的 90%。4 个压缩槽已满时直接发送原请求。 |
+| 账号 `extra.codex_request_compression` | 默认关闭。OpenAI OAuth / Setup Token 可为 ChatGPT Codex Responses 的 HTTP POST 启用 zstd，精确匹配端点。子路径、WebSocket 和已有 Content-Encoding 的请求沿用原传输。 |
+| `simple_mode.group_isolation` / `SIMPLE_MODE_GROUP_ISOLATION` | Simple 模式默认使用原调度范围。启用后，有组 Key 只用组内账号，无组 Key 只用未分组账号。 |
+| `gateway.openai_ws.http_bridge_threshold_bytes` | 默认随上游握手头 `x-codex-websocket-max-message-bytes` 调整，获知前回退 15 MiB。 |
+
+四份标准 Compose 文件均传递 `SIMPLE_MODE_GROUP_ISOLATION`。gzip 主机名单可写进服务配置文件；使用环境变量时须传入后端容器。
+
+OpenAI 流已向客户端输出后失败会记录 `stream_failed_after_output`。选号失败的模型冷却诊断带请求 ID，诊断结果合并并发查询并缓存 5 秒。同账号重试日志记录实际生效的次数上限与剩余等待预算。
+
 ## Antigravity 思考摘要与 OpenAI 传输冷却
 
 - `gateway.retry_after_max_seconds` 默认 `300`：下发给客户端的 `Retry-After` 秒数上限，非正数回退默认值。上游或账号池给出的恢复时间可能长达数小时，客户端按原值冷却会长时间挂起。

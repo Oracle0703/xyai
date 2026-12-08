@@ -40,7 +40,7 @@ func (f OrganizationUsageDepartmentFilters) Normalize(organization string) (Orga
 		f.Platform = "all"
 	}
 	switch f.Platform {
-	case "all", "unknown", PlatformOpenAI, PlatformAnthropic, PlatformGemini, PlatformAntigravity, PlatformGrok, PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax, PlatformOpenCodeGo, PlatformKiro:
+	case "all", "unknown", PlatformOpenAI, PlatformAnthropic, PlatformGemini, PlatformAntigravity, PlatformGrok, PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax, PlatformOpenCodeGo, PlatformKiro, PlatformOllamaCloud:
 	default:
 		return f, ErrDepartmentInvalid
 	}
