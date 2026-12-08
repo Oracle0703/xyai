@@ -1,7 +1,7 @@
 {
-  "lastAnalyzedAt": "2026-12-07T14:02:25.636839+00:00",
-  "gitCommitHash": "51321e10decdeb4e6913b484f3a334ae70f2e59f",
-  "wikiSourceHash": "572bc1d2698b82322a45638aa3c0538142bd1fd43b7acbed05287ee1b56c7906",
+  "lastAnalyzedAt": "2026-12-08T03:46:26.865561+00:00",
+  "gitCommitHash": "fef7adf5c73bc4763e435e793380164077467ede",
+  "wikiSourceHash": "677c13a2392b94d29070857b1dc059bb5839ed79899bc13498f768d2d28f4d6d",
   "version": "1.0.0",
   "analyzedFiles": 9,
   "kind": "knowledge"

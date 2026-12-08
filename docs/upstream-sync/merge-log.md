@@ -2443,3 +2443,11 @@ git log --oneline d515c3045ce8..eb2b8632ded6
 | 文本冲突 | 后端 apicompat/types.go、routes/gateway.go、service/admin_account.go、service/openai_plugin_transport.go；前端 OllamaCloudUsageCell.vue、CreateAccountModal.spec.ts、EditAccountModal.spec.ts。完整路径和裁决见本轮审核 |
 | 处理 | 采用跨平台账号池、Ollama Cloud、压缩、缓存和 WebSocket 续链合同。保留本地归档/拦截、传输标志、时区、受限角色与 Codex 入口白名单，为组织报表补齐新增平台筛选 |
 | 验证 | 三方消息矩阵、前端 3916 项、Go 全量验证及隔离 PG/Redis 的结果、首轮波动和平台限制见[本轮审核](2026-12-07-v0.2.28/review.md) |
+
+## 2026-12-08 · 0.2.28 审核通过并合回 main
+
+| 项目 | 记录 |
+| --- | --- |
+| 上游同步 | `feature/hy/10246_merge_sub2api_228` 已创建双亲合并提交 `cf757a31c89fdb27a38b40bb6c9898624e4676b4`，第二父为 `Wei-Shaw/sub2api main@aa5d53fe81509314f371d53e3b3aa6495ac88b00`。7 个上游同步冲突的裁决见上一条与本轮审核。 |
+| 主分支合回 | `fef7adf5c73bc4763e435e793380164077467ede`，第一父为当时的最新 main `0b869cd958cf6aa1b6fd495fd581ff6e517990bb`，第二父为上述审核提交。无文本冲突，双方的运维说明自动合并。 |
+| 主线保留 | `01ff14957`、`92d4a2f3a`、`0b869cd95` 三个提交均在 main 祖先链中。最终集成树的测试与重跑记录见[本轮审核](2026-12-07-v0.2.28/review.md)。 |
