@@ -60,6 +60,16 @@ func TestUsageLog_UpstreamModelMismatchFilterAndPartialIndex(t *testing.T) {
 	require.Len(t, trend, 1)
 	require.Equal(t, int64(1), trend[0].Requests)
 
+	// Keep the target model rare within the time range. With only the two
+	// matching rows, a scan of the time index is just as reasonable.
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO usage_logs (user_id, api_key_id, account_id, model, created_at)
+		SELECT $1, $2, $3, 'model-audit-other', $4::timestamptz - n * interval '1 second'
+		FROM generate_series(1, 1000) AS n`, user.ID, apiKey.ID, account.ID, now)
+	require.NoError(t, err)
+	_, err = tx.ExecContext(ctx, "ANALYZE usage_logs")
+	require.NoError(t, err)
+
 	_, err = tx.ExecContext(ctx, "SET LOCAL enable_seqscan = off")
 	require.NoError(t, err)
 	assertPlanUsesIndex := func(query, indexName string, args ...any) {
