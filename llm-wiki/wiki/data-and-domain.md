@@ -1,5 +1,11 @@
 # 数据与领域基线
 
+## OpenAI 中转计费与自动用卡
+
+- `accounts.extra.openai_ignore_default_service_tier_downgrade` 仅在 OpenAI API Key 账号显式开启且生效地址为自定义 HTTP(S) 主机时生效。`api.openai.com`、空地址和无效地址均不生效。`ResolveOpenAIServiceTierBilling` 仍记录响应的 `default`，计费保留最终出站档位。明确的更低档位如 `flex` 仍按降档处理。OAuth 与 Setup Token 沿用原规则。
+- `openAISubscriptionLongContextExempt` 按实际发送模型判断 GPT-6.3 的订阅长上下文豁免。API Key 继续走 API 价卡。`billing_service.go` 的 GPT-6.3 Astra 静态回退价复用 6.2 Astra。
+- `auto_reset_credit_enabled` 仅适用于 OpenAI OAuth 母账号，默认关。已启用的旧账号缺省使用两个窗口。`auto_reset_credit_5h_disabled`、`auto_reset_credit_7d_disabled` 分别排除窗口，启用时至少保留一个。对应阈值是 0.001–1 的比例，默认 1。管理端不得写入 `codex_auto_reset_credit_state`，保存时会剥离该字段。以上均使用现有 JSON 字段。
+
 ## Ollama Cloud 账号与计费
 
 - 正式平台 ID 为 `ollama_cloud`。Legacy 使用 5 小时和 7 天滚动窗口，可按有效快照和窗口重置时间自动停调。Credits 使用月度信用额度，余额告警独立于滚动窗口停调。兼容旧账号的官方用量资格与刷新方式见 backend。
@@ -300,7 +306,7 @@ go generate ./cmd/server
 - `backend/migrations/182_prompt_audit_full_prompt.sql` 为 `prompt_audit_events` 增加 `full_prompt TEXT NOT NULL DEFAULT ''`。当前源码会把未脱敏审计原文持久化到 event, 最多 65,536 rune, 仅详情查询加载；这条后续 migration 已改变 181 文件头部“raw prompts 不进 PostgreSQL”的早期说明, 数据保护判断必须以 182 和当前 repository 为准。
 - `backend/migrations/183_ops_ingress_reject_aggregates.sql` 新增分钟桶入口拒绝聚合表, 唯一维度为 bucket/reason/route/protocol/client IP/user/API key；服务端在内存中有界聚合后批量 upsert, 不逐请求写库。
 - `backend/migrations/184_auth_cache_invalidation_outbox.sql` 新增只保存 API Key SHA-256 的 durable outbox, 并在 API Key、用户、分组和独占分组授权关系变化时由 trigger 入队。worker 使用 lease/重试/二次安全失效保证多实例 L1/L2 收敛, 明文 API Key 不离开 `api_keys`。旧 `deleted_api_key_audits` 与 `ops_error_logs` 凭据归因列只允许在全量实例升级、dry-run 清理和恢复点确认后, 由 `backend/scripts/finalize-ingress-reject-cleanup.sql` 人工删除；该脚本不是自动 migration。
-- `backend/migrations/185_group_reasoning_effort_policy.sql` 为 `groups` 增加 `max_reasoning_effort VARCHAR(20) NOT NULL DEFAULT ''` 与 `reasoning_effort_mappings JSONB NOT NULL DEFAULT '[]'`。空上限表示不限制；映射只允许 OpenAI platform 的 `minimal/low/medium/high/xhigh/max`, 最多 64 条且 source 不得重复。网关先做一次精确映射再应用上限, 未显式提供 effort 的请求不改写。
+- `backend/migrations/185_group_reasoning_effort_policy.sql` 新增 `groups.max_reasoning_effort` 和 `reasoning_effort_mappings`，默认分别为空字符串和空数组。现行映射最多 64 条，按来源等级、匹配方式和模型范围判重。来源可为 `none`，目标可为 `deny`。OpenAI、Composite 支持 minimal 至 max，Anthropic 支持 low 至 max。见 `NormalizeReasoningEffortMappings`。
 - `backend/migrations/172_composite_model_routes.sql` 新增 `composite_model_routes`: group 级软删除 route, `match_type=exact|prefix`, endpoint allowlist、具体 platform CHECK、active 唯一键 `(group_id, endpoint, match_type, public_model)` 与 enabled/priority 索引。它与既有 `172_video_per_second_billing_metadata.sql` 共享数字前缀, runner 按完整文件名独立执行, 不得重命名。
 - `backend/migrations/186_group_auth_cache_image_generation.sql` 扩展 group auth-cache invalidation trigger, 将 `allow_image_generation` 变化纳入 API Key SHA-256 outbox 失效, 不改已发布 migration 184。
 - `backend/migrations/186_alipay_mobile_precreate_deep_link.sql` 幂等写入默认关闭的 `ALIPAY_MOBILE_PRECREATE_DEEP_LINK=false` setting；只有管理员显式启用后, 官方 Alipay 的移动端订单才改走 precreate 深链路径。

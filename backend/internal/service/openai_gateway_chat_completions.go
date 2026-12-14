@@ -79,9 +79,7 @@ func parseChatRequestForBridge(body []byte, platform string, req *apicompat.Chat
 // (c) 解析后的计费模型是推理模型;(d) 客户端没通过 reasoning_effort / reasoning.effort /
 // 模型名后缀指定过 effort。任一不满足返回原 body。
 func applyDefaultOpenAIReasoningEffort(body []byte, account *Account, defaultMappedModel, configEffort string) []byte {
-	def := normalizeOpenAIReasoningEffort(configEffort)
-	// 归一化保留 none 供客户端显式值使用；作为站点默认值时 none 与空值一样表示不注入。
-	if def == "" || def == "none" {
+	if configEffort == "" {
 		return body
 	}
 	// 排除 Cursor 等把 Responses 形状(input,无 messages)发到 CC URL 的透传(见下方 isResponsesShape)。
@@ -91,6 +89,11 @@ func applyDefaultOpenAIReasoningEffort(body []byte, account *Account, defaultMap
 	requestedModel := strings.TrimSpace(gjson.GetBytes(body, "model").String())
 	billingModel := resolveOpenAIForwardModel(account, requestedModel, defaultMappedModel)
 	if !SupportsOpenAIReasoningEffort(billingModel) {
+		return body
+	}
+	def := normalizeOpenAIReasoningEffortForModel(configEffort, billingModel)
+	// 归一化保留 none 供客户端显式值使用；作为站点默认值时 none 与空值一样表示不注入。
+	if def == "" || def == "none" {
 		return body
 	}
 	// 用 Exists() 判断"是否已指定",不能用 extractOpenAIReasoningEffortFromBody
@@ -423,7 +426,19 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 		}
 	}
 
-	// 4b. Apply OpenAI fast policy (may filter service_tier or block the request).
+	// 4b. Apply post-mapping GPT-6.3 Persistent ceiling, sampling cleanup, and OpenAI fast policy.
+	if cappedBody, changed, policyErr := enforceOpenAIGPT63PersistentCeilingFromContext(ctx, account, upstreamModel, responsesBody); policyErr != nil {
+		if IsReasoningEffortPolicyDenied(policyErr) {
+			MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
+			writeChatCompletionsError(c, http.StatusForbidden, "permission_error", policyErr.Error())
+		}
+		return nil, policyErr
+	} else if changed {
+		responsesBody = cappedBody
+		if responsesReq != nil && responsesReq.Reasoning != nil {
+			responsesReq.Reasoning.Effort = gjson.GetBytes(responsesBody, "reasoning.effort").String()
+		}
+	}
 	responsesBody, _, err = normalizeGPT6ResponsesSampling(responsesBody, upstreamModel)
 	if err != nil {
 		return nil, err

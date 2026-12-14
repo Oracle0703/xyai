@@ -1,5 +1,12 @@
 # 后端知识基线
 
+## GPT-6.3 Astra 与推理等级
+
+- `internal/pkg/openai/constants.go` 的 `GPT63ModelID` 识别 `gpt-6.3-astra`、日期快照与已知后缀。转发保留日期快照。工具调用要求 Responses，透传和转换路径清理不支持的采样参数。拒绝 `none`、`minimal`，支持 low 至 max 及 Fast，不支持 Ultrafast。
+- `openai_reasoning_effort_policy.go` 先映射再限档。GPT-6.3 的 `disabled` 与公开 API 的 `reasoning.experimental.persistent` 对象表示持久推理。配置上限时按组策略拒绝或降到上限，降档移除该对象，保留其同级属性。`input[]` 每次检查最后一条可识别的 `configuration_update`。WS 使用别名时，映射前可能识别上一条固定等级，映射后才识别最新的 `disabled`，两个条目都可能被改写。
+- Chat 默认等级注入只检查固定等级字段与模型后缀。账号别名映射到 GPT-6.3 时，带 `reasoning.experimental.persistent` 对象的请求仍可能被补入顶层默认等级，直转降档后与嵌套等级不一致。复核 `applyDefaultOpenAIReasoningEffort` 时需同时检查两个字段及用量记录，见[合并审核第 6 节](../../docs/upstream-sync/2026-12-14-v0.2.29/review.md)。
+- HTTP 和 WebSocket 都要按最终模型复核持久推理。WS 池化及透传路径在模型映射后保留本地 `prepareGrokAutoWSEffort`，再调用 `enforceOpenAIWSGPT63PersistentCeiling`。本地 Grok 具体等级的求值仍由 `evaluateReasoningEffort` 处理。
+
 ## Composite 账号池与协议转发
 
 - `composite_route_resolver.go` 可将同一模型的多平台账号解析为候选池。调度保留粘性、优先级与负载选择。依本次选中的实际平台执行渠道映射和计费。支持多种上游协议的账号优先使用入站协议，其他可兼容文本入口在 Chat Completions、Responses、Messages 之间转换。各端点的准入条件见 `server/routes/gateway.go` 和 `handler/composite_pool_attempt_policy.go`。
@@ -488,8 +495,8 @@ OpenAI 上游请求会按官方 endpoint 做字段过滤:
 
 - `/v1/responses` / Responses 透传路径删除 top-level `thinking`, 保留官方 `reasoning`。
 - `/v1/chat/completions` raw 直转路径删除 top-level `thinking`, 保留官方 `reasoning_effort`。
-- `/v1/chat/completions` 入口可选注入默认 `reasoning_effort`: 配置 `gateway.openai_default_reasoning_effort`(默认空=关闭)非空时, `applyDefaultOpenAIReasoningEffort` 在 `ForwardAsChatCompletions` 分流前对入站 body 注入一次, 同时覆盖 raw 直转与 CC→Responses 两条上游形状; 注入在 `json.Unmarshal` 前完成, 计费/用量日志自然读到。仅对**映射后** billingModel 命中 `SupportsOpenAIReasoningEffort`(gpt-5.x / o1·o3·o4)的推理模型注入; 客户端经 `reasoning_effort` / `reasoning.effort` / 模型名后缀(`gpt-5-high`)已指定时不覆盖; gate `messages` 存在以排除 Cursor 的 Responses-shape(`input`)透传。非推理模型(gpt-4o 等)不注入, 否则官方上游 400 unsupported parameter。
-- OpenAI 分组可配置 `reasoning_effort_mappings` 与 `max_reasoning_effort`。网关只处理请求中显式存在的 `reasoning.effort` / `reasoning_effort`: 先执行一次精确映射, 再按 `minimal < low < medium < high < xhigh < max` 应用上限；未知值、非字符串和省略字段保持不变, 不覆盖上游默认。策略只允许 OpenAI platform, 同时接入 HTTP 与 WS ingress/passthrough；分组 DTO、API Key auth cache 和 scheduler snapshot 都必须携带这两个字段。
+- `gateway.openai_default_reasoning_effort` 为空或 `none` 时关闭。`forwardAsChatCompletions` 在 raw 直转与转换分流前调用 `applyDefaultOpenAIReasoningEffort`，只处理含 `messages` 的请求。映射后模型须支持推理（GPT 主版本 ≥5 或 o1/o3/o4），客户端顶层、嵌套或模型后缀已有等级时保持原样。`normalizeOpenAIReasoningEffortForModel` 使用映射后的模型，仅旧型号名单把 `max` 转成 `xhigh`，GPT-6.3 保留 `max`。
+- OpenAI、Composite 与 Anthropic 分组支持 `reasoning_effort_mappings`、`max_reasoning_effort` 及超限策略。模型匹配范围和平台值域见 `openai_reasoning_effort_policy.go`。普通请求未指定等级时不补上限，持久推理例外见本页 GPT-6.3 章节。分组 DTO、API Key 鉴权缓存和调度快照应保留策略。
 - `/v1/chat/completions` raw 直转到 GLM(`glm-*`)上游前会归一化 reasoning effort: `reasoning.effort` 或 `reasoning_effort` 中的 `low`/`medium`/`high` 映射为 `high`, `xhigh`/`extrahigh`/`max`/`ultracode` 映射为 `max`; 其他上游不受影响。
 - GPT-5.6 支持 `max` reasoning effort; effort 提取按 `upstreamModel -> billingModel -> originalModel` 候选顺序判断, 避免账号映射或模型后缀归一化后丢失 `max`/后缀语义。该候选顺序同时覆盖 WS passthrough usage metadata。修改模型映射时要同步 raw Chat、Responses fallback、WS ingress 和相关候选测试。
 - Anthropic/Gemini 等非 OpenAI 协议的 thinking 映射不复用该过滤规则, 需按各自协议能力单独处理。
@@ -521,7 +528,7 @@ OpenAI/Codex 兼容桥:
 - OpenAI WebSocket 传输层会把 Windows `WSAECONNRESET` / `WSAECONNABORTED` 等连接重置识别为可分类的网络错误; 不要把这类平台错误文本当作业务响应或未知失败。
 - `/v1/responses/compact`、根级 `/responses/compact` 和 `/backend-api/codex/responses/compact` 会保留 compact 子路径; `gateway.openai_compact_model` 默认 `gpt-5.5`, 可在 compact endpoint 落后普通 Responses 时降级。账号级 compact model mapping 只影响 compact 请求, 不改普通 `/v1/responses`。body-signal 客户端请求 `stream=true` 时响应必须重新合成为 SSE; upstream SSE -> unary JSON 会保留 raw `output_item.done`, 等待期间可向下游发送不污染 failover/终态判定的 keepalive。
 - Grok 账号与 OpenAI 兼容 API Key 的 Chat / Responses 文本请求按最终上游模型处理自动思考强度。只有两种请求会被改写为 `high`：显式 effort 为 `auto`，或没有任何 effort 字段且 WeKnora generic 的 `chat_template_kwargs.enable_thinking` 为 JSON `true`。其余请求逐字节不变，包括显式档位、关闭开关、顶层 `enable_thinking` 和 `reasoning.enabled`。模型须同时满足：标准版 `grok-4.N`（整数 N ≥ 7 且 ≠ 20，含 `-latest`）并已列入出站能力表 `grokSupportsReasoningEffort`，当前只有 4.7；新版本进入能力表后自动生效，本功能不改该表。转换时 Chat 写 `reasoning_effort`，Responses 写 `reasoning.effort`，只删除其余 effort 拼写和 `chat_template_kwargs.enable_thinking`。
-- 适用 OpenAI 分组策略时，推导出的 `high` 按客户端请求的模型名匹配映射、上限及拒绝规则，用量分别记录请求意图 `auto` 和最终出站强度。原生 Grok 分组没有该策略。实现位于 `backend/internal/service/openai_gateway_grok_effort.go`，回归用例见同目录 `openai_gateway_grok_effort_test.go`。
+- 仅绑定 `WithGrokAutoEffortPolicy` 后，推导出的 `high` 才会按客户端模型名匹配映射、上限和拒绝规则。普通 OpenAI Chat 绑定该策略。HTTP Responses 的 `applyOpenAIReasoningEffortPolicyForRequestWithFields` 和 Composite 池的 `applyCompositePoolReasoningEffortPolicyForSelectedAccount` 没有这一步，不能假定派生档位一定受限。用量分别记录请求意图 `auto` 和最终出站强度。原生 Grok 分组没有该策略。实现位于 `backend/internal/service/openai_gateway_grok_effort.go`，回归用例见同目录 `openai_gateway_grok_effort_test.go`。
 - Grok 没有原生 `/responses/compact`; Grok 分组把 compact 请求转换为一次普通非流式 Responses 摘要 turn, 要求返回 `reasoning.encrypted_content`, 再映射成 OpenAI `compaction` item。后续 turn 会把该 item 还原为 Grok reasoning 与带 `<conversation_summary>` 的上下文；compact 路径不派生 prompt cache identity。
 - OpenAI 上游传输层错误(连接/代理等持久网络故障)由 `backend/internal/service/openai_upstream_transport_error.go` 的 `handleOpenAIUpstreamTransportError` 统一处理: 在 Responses fallback 与 raw/passthrough 路径触发 failover 换账号, 持久故障会临时摘除该账号(temp unscheduled), 不污染上游 SLA。native Responses、raw/compatible pipeline、passthrough 和 Grok producer 都要把上游 response headers 留在内部 failover error, 但账号耗尽时只允许向客户端恢复安全的 `Retry-After`: 数字必须为 1-604800 秒, HTTP 日期必须晚于当前且不超过 7 天; CR/LF、超长或超界值一律丢弃, 其他上游 header 不恢复。
 - OpenAI Responses SSE 经代理发生非 context-cancel/deadline 的中途断流时, `openai_proxy_stream_circuit.go` 按 proxy ID 在进程内计数；默认 60 秒内 2 次触发隔离 10 分钟, 成功流会清除该代理观察。被隔离代理在账号调度时跳过；状态有界为 4096 项、重启清空, 只隔离代理而不持久修改账号。
