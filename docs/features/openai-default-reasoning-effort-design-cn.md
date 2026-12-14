@@ -7,28 +7,17 @@
 
 客户端走 `/v1/chat/completions`、请求体里**没有** `reasoning_effort` 字段时, 上游会用它自己的默认推理档。需求: 网关自动补一个默认值(目标 `"high"`), 把 OpenAI 推理模型的思考等级**固定**下来。
 
-### 现状关键事实(已核对源码)
-
-- 既有 `ApplyThinkingEnabledFallback`(`gateway_request.go`)、`deriveOpenAIReasoningEffortFromModel`(`openai_gateway_service.go`)只决定**计费/用量日志**里的 effort, **不会**把 `reasoning_effort` 注入发往上游的 body。真正注入上游是新行为。
-- 代码里**没有**可复用的"是否推理模型"判定。最接近的 `isReasoningModel`(apicompat 包, 私有, 仅 `gpt-5` 前缀, 无 o 系列)和 `SupportsVerbosity`(`openai_codex_transform.go`, 对非 gpt 模型返回 `true`, 极性相反)都不能直接用。
-- `extractOpenAIReasoningEffortFromBody`(`openai_gateway_service.go`)对"缺失"和"显式 none/minimal"**都返回 nil** → 不能用它判断"是否已指定", 否则会覆盖客户端显式的 `minimal`/`none`。
-
-目标产出: 一个**配置开关**(默认空=不改变现有行为), 开启后仅对 OpenAI 推理模型族、且客户端确实没指定 effort 时, 注入配置的默认 effort。
-
 ## 2. 注入点与覆盖面
 
-入口在 `ForwardAsChatCompletions`(`openai_gateway_chat_completions.go:89`)。函数体内按账号类型分流成两条上游形状:
+`backend/internal/service/openai_gateway_chat_completions.go` 的 `ForwardAsChatCompletions` 先处理本地 Grok 自动强度，再进入 `forwardAsChatCompletions`。其中 `applyDefaultOpenAIReasoningEffort` 在协议分流前只执行一次。原生 Chat 读取顶层 `reasoning_effort`，Chat 转 Responses 时由协议转换层映射为 `reasoning.effort`。
 
-1. **raw CC 直转**(APIKey 且 `!ShouldUseResponsesAPI` → `forwardAsRawChatCompletions`, 见 line 107)→ 上游是 CC 形状, 顶层 `reasoning_effort` 透传(sanitize 只删 `thinking`)。
-2. **CC→Responses 转换**(OAuth / APIKey 支持 Responses)→ 顶层 `reasoning_effort` 被 `json.Unmarshal` 进 `chatReq.ReasoningEffort`, 再由 `chatcompletions_to_responses.go` 映射成 `reasoning.effort`。
-
-**只在分流之前对入站 `body` 注入一次**(调用点 `openai_gateway_chat_completions.go:101`), 即可同时覆盖两条路; 且因为注入在 `json.Unmarshal` 之前, `chatReq` 与后续计费用量都会自然读到注入值, **无需额外改计费路径**。
+`openai_gateway_request_body.go` 中的 `deriveOpenAIReasoningEffortFromModel` 识别模型后缀。判断客户端是否已指定等级要用原始字段的 `Exists()`，不能依赖用量提取函数的返回值。
 
 ## 3. 改动清单
 
 ### 3.1 能力判定 `SupportsOpenAIReasoningEffort`(新)
 
-位置: `openai_codex_transform.go:877`(紧邻 `SupportsVerbosity`, 集中放能力判定)。推理模型(gpt-5.x、o 系列 o1/o3/o4)返回 true; 非推理模型(gpt-4o/gpt-4.1/gpt-3.5、非 OpenAI 模型)返回 false。去 `org/` 前缀后按前缀 + `gpt-<major>` 主版本号(≥5)判定。
+位置: `openai_codex_transform.go`(紧邻 `SupportsVerbosity`, 集中放能力判定)。推理模型(GPT 主版本 ≥5、o 系列 o1/o3/o4)返回 true; 非推理模型(gpt-4o/gpt-4.1/gpt-3.5、非 OpenAI 模型)返回 false。去 `org/` 前缀后按前缀 + `gpt-<major>` 主版本号(≥5)判定。
 
 ```go
 func SupportsOpenAIReasoningEffort(model string) bool {
@@ -49,14 +38,16 @@ func SupportsOpenAIReasoningEffort(model string) bool {
 }
 ```
 
-### 3.2 注入函数 `applyDefaultOpenAIReasoningEffort`(新)
+### 3.2 注入函数 `applyDefaultOpenAIReasoningEffort`
 
-位置: `openai_gateway_chat_completions.go:46`(自由函数便于单测)。满足全部条件时才注入: (a) 配置默认非空(经 `normalizeOpenAIReasoningEffort` 归一); (b) body 是标准 CC(含 `messages`, 排除 Cursor 的 Responses-shape 透传); (c) 映射后 billingModel 是推理模型; (d) 客户端没经 `reasoning_effort` / `reasoning.effort` / 模型名后缀指定 effort。任一不满足返回原 body。
+1. 配置为空时直接返回。只处理带 `messages` 的标准 Chat 请求，跳过仅含 `input` 的 Responses 透传请求。
+2. 使用 `resolveOpenAIForwardModel` 得到映射后的 `billingModel`，先校验推理能力，再调用 `normalizeOpenAIReasoningEffortForModel(configEffort, billingModel)`。旧型号名单见 `usesLegacyOpenAIMaxEffort`。例如同一别名指向 GPT-5.5 时，默认 `max` 转为 `xhigh`，指向 GPT-6.3 Astra 或其日期快照时保留 `max`。
+3. 归一化结果为空或 `none` 时关闭注入。客户端已有顶层、嵌套等级或模型后缀时保持原文。仅在其余情况下写入顶层字段，写入失败返回原文。
+4. 配置校验与模型能力分开。即使配置接受 `minimal`，GPT-6.3 仍会拒绝该等级。
 
 ```go
 func applyDefaultOpenAIReasoningEffort(body []byte, account *Account, defaultMappedModel, configEffort string) []byte {
-    def := normalizeOpenAIReasoningEffort(configEffort)
-    if def == "" {
+    if configEffort == "" {
         return body
     }
     if !gjson.GetBytes(body, "messages").Exists() { // 排除 Responses-shape(input,无 messages)透传
@@ -67,8 +58,12 @@ func applyDefaultOpenAIReasoningEffort(body []byte, account *Account, defaultMap
     if !SupportsOpenAIReasoningEffort(billingModel) {
         return body
     }
+    def := normalizeOpenAIReasoningEffortForModel(configEffort, billingModel)
+    if def == "" || def == "none" {
+        return body
+    }
     // 用 Exists() 判断"是否已指定",不能用 extractOpenAIReasoningEffortFromBody
-    //(它对显式 none/minimal 也返回 nil,会误覆盖);模型名后缀(gpt-5-high)也视为已指定。
+    // 的归一化结果。模型名后缀(gpt-5-high)也视为已指定。
     if gjson.GetBytes(body, "reasoning_effort").Exists() ||
         gjson.GetBytes(body, "reasoning.effort").Exists() ||
         deriveOpenAIReasoningEffortFromModel(requestedModel) != "" {
@@ -83,7 +78,7 @@ func applyDefaultOpenAIReasoningEffort(body []byte, account *Account, defaultMap
 }
 ```
 
-调用——在 `ForwardAsChatCompletions` 函数体最前(分流之前):
+`forwardAsChatCompletions` 在协议分流前执行下列调用。
 
 ```go
 if s.cfg != nil {
@@ -101,7 +96,7 @@ if s.cfg != nil {
   ```go
   viper.SetDefault("gateway.openai_default_reasoning_effort", "")
   ```
-- **校验**——`Validate()`(`config.go:2592`)。注意 config 包不能 import service 包的 `normalizeOpenAIReasoningEffort`, 故就地按 vocabulary 校验:
+- **校验**——`Validate()`(`config.go:2592`)。注意 config 包不能 import service 包的 `normalizeOpenAIReasoningEffortForModel`, 故就地按 vocabulary 校验:
   ```go
   switch strings.NewReplacer("-", "", "_", "", " ", "").Replace(strings.ToLower(strings.TrimSpace(c.Gateway.OpenAIDefaultReasoningEffort))) {
   case "", "none", "minimal", "low", "medium", "high", "xhigh", "extrahigh", "max":
@@ -117,7 +112,7 @@ if s.cfg != nil {
 2. **只在"真缺失"时注入**: 用 `gjson...Exists()` 判断顶层 `reasoning_effort` / `reasoning.effort`, **不**用归一化值, 避免覆盖客户端显式的 `none`/`minimal`; 模型名后缀(`gpt-5-high`)也视为已指定。
 3. **排除 Responses-shape 透传**: gate `messages` 存在, 避免给 Cursor 的 `input`-形 body 加上无效顶层字段。
 4. **默认空=零行为变更**: 不配置时整条逻辑短路返回原 body, 存量部署不受影响。
-5. **第三方上游天然不命中**: DeepSeek/Kimi/GLM 等模型名不匹配 gpt-5/o 前缀, 不会被注入。已知边界: 若运维把第三方模型映射成 `gpt-5*` 别名并开启此开关, 可能向不支持该字段的上游注入——属 opt-in 自担。
+5. **第三方上游天然不命中**: DeepSeek/Kimi/GLM 等模型名不匹配 GPT 主版本 ≥5 或 o 系列的规则, 不会被注入。已知边界: 若运维把第三方模型映射成 `gpt-5*` 别名并开启此开关, 可能向不支持该字段的上游注入——属 opt-in 自担。
 
 ## 5. 测试覆盖
 
@@ -126,8 +121,8 @@ if s.cfg != nil {
 - `TestSupportsOpenAIReasoningEffort` 表驱动 18 例: `gpt-5`/`gpt-5.5`/`gpt-5-codex`/`gpt-5-high`/`GPT-5`/`openai/gpt-5.5`/`o1`/`o1-mini`/`o3-mini`/`o4-mini` → true; `gpt-4o`/`gpt-4.1`/`gpt-3.5-turbo`/`claude-sonnet-4.5`/`deepseek-chat`/``/`gpt-`/`o` → false。
 - `TestApplyDefaultOpenAIReasoningEffort` 9 子例(account=nil 时 billingModel=body.model):
   - gpt-5.5 缺失 + def=high → 注入 `reasoning_effort:"high"`。
-  - def=`max` → 归一为 `xhigh`。
-  - def=`""` / def=`none`(归一空)→ 不注入。
+  - gpt-5.5 的 def=`max` → 归一为 `xhigh`。
+  - def=`""` / def=`none`→ 不注入。
   - 已含 `reasoning_effort:"minimal"` → 保留不覆盖。
   - 已含 `reasoning.effort:"low"` → 不注入顶层 `reasoning_effort`。
   - `model:"gpt-5-high"`(后缀已指定)→ 不注入。
@@ -154,7 +149,7 @@ go test ./internal/config/ -run 'OpenAIDefaultReasoning|Validate' -count=1
 ## 6. 启用与运维
 
 - **启用方式**: 配置 `gateway.openai_default_reasoning_effort: "high"`(或 low/medium/xhigh), 重启服务。
-  - 之后对 OpenAI 推理模型(gpt-5.x / o 系列)、且未带 `reasoning_effort` 的 CC 请求会自动补该值, 用量日志同步显示。
+  - 之后对 OpenAI 推理模型(GPT 主版本 ≥5 / o 系列)、且未带 `reasoning_effort` 的 CC 请求会自动补该值, 用量日志同步显示。
   - 同配置发 `gpt-4o` 等非推理模型 → 不出现 `reasoning_effort`。
 - **关闭**: 置空(默认), 整条逻辑短路, 行为回到上游默认。
 - **作用域**: 仅 `/v1/chat/completions` 入口; `/v1/responses` 直入路径不受影响。
@@ -168,7 +163,7 @@ go test ./internal/config/ -run 'OpenAIDefaultReasoning|Validate' -count=1
 ## 8. 涉及文件
 
 - `backend/internal/service/openai_codex_transform.go`: `SupportsOpenAIReasoningEffort` 能力判定。
-- `backend/internal/service/openai_gateway_chat_completions.go`: `applyDefaultOpenAIReasoningEffort` 注入函数 + `ForwardAsChatCompletions` 调用点。
+- `backend/internal/service/openai_gateway_chat_completions.go`: `applyDefaultOpenAIReasoningEffort` 注入函数 + `forwardAsChatCompletions` 调用点。
 - `backend/internal/config/config.go`: `OpenAIDefaultReasoningEffort` 字段 + 默认值 + 校验。
 - `backend/internal/service/openai_default_reasoning_effort_test.go`: 谓词与注入单测(新)。
 - `backend/internal/config/config_test.go`: 默认值/env/非法值断言。

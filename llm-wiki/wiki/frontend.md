@@ -1,5 +1,11 @@
 # 前端知识基线
 
+## OpenAI 账号与模型选项
+
+- 创建和编辑表单使用 `account/openaiServiceTierBilling.ts` 校验自定义地址。更换地址后须重新选择。批量编辑只在选中项均为 OpenAI API Key 且勾选修改时提交该字段，生效地址由服务端逐个验证。独立保存本地时区设置，影子账号沿用母账号时区。
+- `EditAccountModal.vue` 中 OpenAI OAuth 母账号可分别选中 5 小时、7 天自动用卡窗口。开启时至少选一项，界面百分比保存为比例。非适用账号剔除相关字段。
+- `UseKeyModal.vue` 和 `useModelWhitelist.ts` 加入 `gpt-6.3-astra`。OpenCode 配置沿用 `solAstraOptions`，实际可用性仍取决于账号。
+
 ## 账号、代理与用户管理
 
 - Ollama Cloud 账号支持 Legacy 与 Credits、月度信用额度和默认模型清单。用量单元格按账号模式显示，手工刷新仍由本地 `canManageAccounts` 控制。OpenAI OAuth / Setup Token 的创建、编辑表单可单独设置 Codex zstd，账号时区改写仍使用本地开关。
@@ -437,7 +443,7 @@ API 模块分布:
 
 ## 账号与 Key 配置 UI
 
-- `frontend/src/views/admin/GroupsView.vue` 只为 OpenAI 分组展示 `ReasoningEffortPolicyFields.vue`, 可设置 `minimal/low/medium/high/xhigh/max` 上限和精确 from/to 映射。表单辅助逻辑集中在 `frontend/src/views/admin/groupsReasoningEffort.ts`, 创建/编辑提交前必须拒绝空值、平台不支持值和重复 source；切换到非 OpenAI platform 时清理不再有效的策略值。
+- `GroupsView.vue` 通过 `groupsReasoningEffort.ts` 的 `supportsReasoningEffortPolicyPlatform` 为 OpenAI、Anthropic 和 Composite 展示 `ReasoningEffortPolicyFields.vue`。表单按平台限制可选等级，按来源等级和模型作用范围判重。
 - `GroupsView.vue` 支持创建 `composite` 分组、从具体平台分组复制账号, 并通过 Routes 操作维护 exact/prefix、endpoint、target platform、upstream model、priority 和 enabled。route modal 可 CRUD 并调用 preview 展示 route/detector 来源；API 类型与调用集中在 `frontend/src/api/admin/groups.ts`。具体平台的渠道映射/定价仍按 resolved platform 配置, 不在 composite 层伪造价格。
 - `frontend/src/components/account/CreateAccountModal.vue` 和 `EditAccountModal.vue` 维护 OpenAI/Grok 账号创建编辑能力。OpenAI API Key 创建保留本地 compatible provider preset、endpoint capabilities、Responses WebSocket V2 mode、Codex CLI only 和 Claude Code allowlist; Grok API Key 默认 `https://api.x.ai/v1`、占位 `xai-...`。两条分支共享同一个 API Key 容器, 修改条件或 placeholder 时要同时跑 `CreateAccountModal.grok.spec.ts` 与 `credentialsBuilder.spec.ts`。
 - OpenAI OAuth 编辑可手动覆盖 `credentials.plan_type`; 仅非 Spark 影子账号生效。空选项表示恢复自动识别, 提交时删除 stale `plan_type`; Plus/Pro/Free 预设之外的 canonical 值要保留。pool mode 的 `pool_mode_retry_count` 默认 3, 前后端都规范化到 `0..10`; 开启时提交规范化值, 关闭时必须和 retry status codes 一起删除。
@@ -529,7 +535,7 @@ API 模块分布:
 - `pnpm run lint:check`: ESLint 检查。
 - `pnpm run typecheck`: `vue-tsc --noEmit`
 - `pnpm run test:run`: Vitest。
-- locale message compile 测试直接使用 `@intlify/message-compiler@9.14.5`; 该依赖已在 `devDependencies` 和 `pnpm-lock.yaml` 显式声明。
+- locale message compile 测试直接使用 `@intlify/message-compiler@11.4.25`; 该依赖已在 `devDependencies` 和 `pnpm-lock.yaml` 显式声明。
 
 `frontend/vitest.config.ts`:
 

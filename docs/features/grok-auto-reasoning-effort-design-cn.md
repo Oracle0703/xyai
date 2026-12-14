@@ -44,6 +44,8 @@ WeKnora generic 默认不发档位。智能体选 low、medium 或 high 时，�
 3. 适用 OpenAI 分组策略时，以**客户端请求模型名**匹配策略，将推导出的 `high` 交给已有精确映射、上限和拒绝规则。例如，上限为 `medium` 且允许降档时，实际发送 `medium`。若策略拒绝，HTTP 在出站前返回 403，WebSocket 拒绝该轮。原生 Grok 分组没有该策略。
 4. 对本次转换，用量记录的 `requested_reasoning_effort` 保存 `auto`，`reasoning_effort` 保存最终出站档位。计费使用后者。例如，发生降档时，两列分别为 `auto` 和 `medium`。布尔开启与字面量 `auto` 表达相同意图，在请求强度列中均记为 `auto`。
 
+**已知入口差异**　上面的分组规则依赖 `WithGrokAutoEffortPolicy`。普通 OpenAI Chat 会绑定该策略。HTTP Responses 与 Composite 池选中 OpenAI API Key 时，入口策略函数未绑定该上下文。在分组上限为 `medium` 的离线组合验证中，这些路径仍推导出 `high`。第一父和合并候选结果一致，范围见[合并审核第 6 节](../upstream-sync/2026-12-14-v0.2.29/review.md)。
+
 配置与数据范围限于中转站的请求处理。WeKnora 无需升级或迁移已保存智能体，文档解析用的 `thinking_enabled` 独立于本设计。此功能不需要新增环境变量、管理端映射项或数据库迁移。
 
 ## 5. 实现与验证

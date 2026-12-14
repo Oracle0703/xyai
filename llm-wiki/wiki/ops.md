@@ -283,6 +283,8 @@ pnpm run dev
 
 ## 构建
 
+`backend/go.mod`、后端 CI、发布、安全扫描和三份 Dockerfile 使用 Go 1.27.5。Windows 上用同版 Go 构建 golangci-lint。`golang.org/x/net` 为 v0.64.0，本地直接导入的 `x/sys` 与 `x/text` 分别使用 v0.50.0、v0.44.0。前端 `pnpm run build` 依次执行 `check:i18n`、`vue-tsc -b` 和 Vite 构建。
+
 根目录:
 
 ```bash
@@ -577,7 +579,7 @@ Windows 没有 make 时, 直接运行 Makefile 内对应原始命令。
 - 后端集成测试: `make test-integration`
 - 前端: pnpm 9, Node 20, `pnpm install --frozen-lockfile`, `make test-frontend`
 - golangci-lint: `golangci/golangci-lint-action@v9`, version `v2.14.0`, working-directory `backend`，**全量扫描**（没有 only-new）。2026-11-08 起全量为 0（TD-004 关闭），新增任何 lint 问题都会让 CI 变红。本地核对：`golangci-lint run --timeout=30m --max-same-issues=0 --max-issues-per-linter=0 ./...`，再加 `GOOS=linux` 跑一遍（CI 在 Linux）；不加两个 max 参数时数量会被默认上限截断（曾经显示 34，实际 95）。
-- Go 版本校验: `go1.27.3`
+- Go 版本校验使用 `go1.27.5`
 
 `.github/workflows/security-scan.yml`:
 

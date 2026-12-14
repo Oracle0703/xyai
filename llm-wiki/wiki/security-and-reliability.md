@@ -1,5 +1,11 @@
 # 安全与可靠性基线
 
+## OpenAI 模型冷却与分组上限
+
+- `Account.modelRateLimitKeysForRequest` 在有模型限流记录时同时检查原映射键和实际转发模型的规范键，避免别名绕过冷却。图片生成仍有独立限流键。
+- `openAIWSReasoningEffortPolicyForAccount` 在 Composite 池选中 OpenAI 账号后传入分组策略。WS 透传首帧和后续 `response.create` 都检查持久推理上限，拒绝时以策略错误关闭。HTTP 转发也按解析后的模型复核，避免仅检查客户端别名。
+- 未选中的窗口不会触发自动用卡，但仍受普通自动暂停规则约束。该窗口达到暂停阈值且未设置相应的 `auto_pause_*_disabled` 时，即使有可用卡，调度也会暂停账号。见 `openai_gateway_scheduling.go` 与 `openai_quota_auto_reset.go`。
+
 ## Key 错误、续链与降载
 
 - 自定义 API Key 格式不合法、太短或已占用均返回 HTTP 400、`API_KEY_UNAVAILABLE`。客户端按统一结果提示重选 Key。

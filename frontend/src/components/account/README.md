@@ -1,5 +1,10 @@
 # Account Components
 
+## OpenAI 中转计费与自动用卡
+
+- 创建、编辑、批量编辑的 API Key 计费选项依赖 `openaiServiceTierBilling.ts`。自定义中转地址可选择忽略响应 `default` 引起的降档，改地址后重新选择。批量操作还要由服务端逐个校验生效地址。
+- `EditAccountModal.vue` 允许 OpenAI OAuth 母账号分别选择 5 小时和 7 天窗口。启用自动用卡时禁止全部取消。窗口未配置时默认均选中。回归见三种表单及 `openaiServiceTierBilling.spec.ts`。
+
 ## Ollama Cloud 与 Codex 压缩
 
 创建和编辑账号时分别保存 Ollama Cloud 配额模式、Codex zstd 和本地时区设置。`OllamaCloudUsageCell.vue` 按 Legacy 或 Credits 渲染额度，手工刷新仍检查 `canManageAccounts`。回归入口为同目录 `__tests__` 下的 CreateAccountModal、EditAccountModal、OllamaCloudUsageCell 用例。

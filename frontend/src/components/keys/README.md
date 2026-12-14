@@ -1,8 +1,8 @@
 # Key Components
 
-## GPT-6.2 配置
+## GPT-6.3 与 GPT-6.2 配置
 
-- OpenCode 模型加入 GPT-6.2 Sol/Astra，context 1,050,000 / output 128,000，effort low/medium/high/xhigh/max，`store: false`。已有 GPT-6.1 Sol 沿用同一配置模板；配置不授予模型或 Ultrafast 账号资格。回归：`UseKeyModal.spec.ts`。
+- `UseKeyModal.vue` 的 OpenCode 模型 GPT-6.3 Astra 与 GPT-6.2 Sol/Astra 共用 `solAstraOptions`，context 1,050,000 / output 128,000，effort low/medium/high/xhigh/max，`store: false`。已有 GPT-6.1 Sol 沿用同一配置模板；配置不授予模型或 Ultrafast 账号资格。回归：`UseKeyModal.spec.ts`。
 
 ## Claude 5.2 配置
 

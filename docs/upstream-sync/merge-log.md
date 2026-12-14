@@ -2451,3 +2451,14 @@ git log --oneline d515c3045ce8..eb2b8632ded6
 | 上游同步 | `feature/hy/10246_merge_sub2api_228` 已创建双亲合并提交 `cf757a31c89fdb27a38b40bb6c9898624e4676b4`，第二父为 `Wei-Shaw/sub2api main@aa5d53fe81509314f371d53e3b3aa6495ac88b00`。7 个上游同步冲突的裁决见上一条与本轮审核。 |
 | 主分支合回 | `fef7adf5c73bc4763e435e793380164077467ede`，第一父为当时的最新 main `0b869cd958cf6aa1b6fd495fd581ff6e517990bb`，第二父为上述审核提交。无文本冲突，双方的运维说明自动合并。 |
 | 主线保留 | `01ff14957`、`92d4a2f3a`、`0b869cd95` 三个提交均在 main 祖先链中。最终集成树的测试与重跑记录见[本轮审核](2026-12-07-v0.2.28/review.md)。 |
+
+## 2026-12-14 · 0.2.29 提交前审核
+
+| 项目 | 记录 |
+| --- | --- |
+| 分支与基线 | `feature/hy/10247_merge_sub2api_229`，第一父为快进后的本地 `main@bff53496f9b23f4b16e67f40d154f5abd2e8d901` |
+| 上游分支与提交 | `Wei-Shaw/sub2api main@b0d97176144fddc6e860a011bb43e10397650165`，版本 0.2.29 |
+| 合并提交 | 待审核，尚未创建。保留 `MERGE_HEAD`，未推送、未部署 |
+| 文本冲突 | `backend/go.mod` 和 `backend/internal/service/` 下的 `admin_account.go`、`openai_bulk_account_settings.go`、`openai_reasoning_effort_policy.go`、`openai_ws_v2_passthrough_adapter.go` |
+| 处理 | 采用上游依赖版本、中转计费校验与通用推理策略，保留本地直接依赖、时区和 Grok 自动强度。`openai_gateway_chat_completions.go` 另适配上游替换的归一化函数，按映射后模型处理默认等级。未额外修复上游缺陷 |
+| 验证 | Go 默认、unit、integration 全量命令均退出 0。前端 3,949 项全过，独立仓储 905 项通过、6 项跳过。生成、构建、静态检查和本机冒烟通过。Grok 既有入口差异、平台限定测试失败及跳过明细见[本轮审核](2026-12-14-v0.2.29/review.md) |
