@@ -510,7 +510,8 @@ flowchart LR
 
 - **已完成**：
   - 118 与 124 实机网络、带宽（对齐 `link-probe-118-design-cn.md` 2000 Mbps 入口基线与 302 Mbps 隧道峰值）、出口 IP、118 全员邮箱认证现状（155/155）、124 `usage_logs` 零旧行及残留权限/订阅基线核查；
-  - 124 非回环网卡故障 IPv6 已持久化禁用（`/etc/sysctl.d/99-disable-ipv6-egress.conf`）；
+  - 124 非回环网卡故障 IPv6 已持久化禁用（`/etc/sysctl.d/99-disable-ipv6-egress.conf`，含 `net.ipv6.conf.default.disable_ipv6 = 1` 与 `lo = 0`，确保重启后 `/etc/rc.local` 晚创建的 `looped-network` 自动继承禁用）；
+  - 124 已部署 `/etc/hosts.allow` 幂等守护（`/opt/xyai-multi-site-sync/ensure_hosts_allow.sh`、`xyai-ensure-hosts-allow.service` 排在 `xunyou-runpuppet.service` 之后、`/etc/cron.d/xyai-ensure-hosts-allow` 于 `3-59/10` 与 `00:58` 运行），在 Puppet 覆盖 `/etc/hosts.allow` 后自动补回 `sshd:192.168.164.52`，不改动 Puppet 本体；
   - 118 后台已禁用并取消勾选 `c-02`、`c-03`，两站 OAuth 账号池已互斥；
   - 完成架构、双 `SECURITY DEFINER` 最小权限函数、`01:30` 水位宽限、脚本入库与治理细节定稿。
   - **阶段 1 已实现（2026-12-04，分支 `feature/hy/10245_multi_site_usage_sync`）**：migration `266`、两份函数 SQL、组织用量后端合并与水位、前端水位与 Excel、`tools/multi-site-sync/` 脚本与测试。§9.3 各项本地通过；另在本机用 PG16 的两个库分别充当 118 与 124、真实 `psql` 14 端到端实跑：导出、人员同步（演练/落库/幂等/批量停用被拒/force 标志/恢复同步停用且不恢复本地停用/白名单为空或写错被拒/角色直连原表被拒）、用量同步（演练/落库/幂等替换/变少被拒与 `--allow-shrink`/缺口与当天被拒/零用量窗口/未匹配邮箱计数/远端失败保留旧数据并记失败），最后 118 报表合计与手工计算一致、水位与 `stale` 正确。实跑中 SSH 用本机脚本代替，两个强制命令脚本只把进程替换改成临时文件（Windows 版 `psql` 打不开 `/dev/fd`）。
