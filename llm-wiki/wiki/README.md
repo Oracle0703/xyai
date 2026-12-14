@@ -1,6 +1,6 @@
 # Sub2API llm-wiki 基线
 
-## 上游同步 0.2.29（提交前审核）
+## 上游同步 0.2.29（已随 `21a33d86c` 合入 main）
 
 GPT-6.3 Astra 的请求转换、模型映射与分组策略见 [backend](backend.md)。中转账号计费和自动用卡窗口见 [data-and-domain](data-and-domain.md)，表单行为见 [frontend](frontend.md)，冷却与拒绝规则见 [security-and-reliability](security-and-reliability.md)，Go 工具链见 [ops](ops.md)。[本轮审核](../../docs/upstream-sync/2026-12-14-v0.2.29/review.md)
 

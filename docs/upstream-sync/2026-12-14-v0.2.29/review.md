@@ -1,6 +1,6 @@
 # Sub2API 0.2.29 合并审核
 
-2026-12-14 · `feature/hy/10247_merge_sub2api_229` · 审核通过
+2026-12-14 · `feature/hy/10247_merge_sub2api_229` · 审核通过并合回 main
 
 **合并结论**　保留本地默认推理等级，采用上游按模型处理 §max§ 的规则。Chat 请求混用 Responses 的持久推理对象时仍有兼容性风险，详见第 6 节。该扩展场景不阻塞合并，不应用候选补丁，不额外修复上游问题。
 
@@ -8,6 +8,7 @@
 
 | 对照 | 已核验版本 |
 | --- | --- |
+| 合并提交 | 同步分支 `dfca5c0b3127788e4cb27fc4e9f6b172d1eec686`，合回 main `21a33d86c730d48c706d70042a3fdec1b8f12e99`。两次合并的文件树一致，保留第一父和指定上游的完整历史 |
 | 第一父 | 本地 `main` 从 `bc62ade01` 快进两个提交至 `bff53496f9b23f4b16e67f40d154f5abd2e8d901`，与抓取的 `github/main` 一致，已包含用量索引测试夹具更新 |
 | 第二父 | [Wei-Shaw/sub2api main](https://github.com/Wei-Shaw/sub2api/commit/b0d97176144fddc6e860a011bb43e10397650165) 的指定提交 `b0d97176144fddc6e860a011bb43e10397650165`，`backend/cmd/server/VERSION` 为 `0.2.29` |
 | 共同祖先 | `aa5d53fe81509314f371d53e3b3aa6495ac88b00`（0.2.28） |
@@ -72,6 +73,7 @@ Go 使用 1.27.5，三套全量命令均为 `go test -p 1 -count=1 -json -timeou
 
 | 版本或对照条件 | 实际捕获的出站字段 |
 | --- | --- |
+| 合并提交 | 同步分支 `dfca5c0b3127788e4cb27fc4e9f6b172d1eec686`，合回 main `21a33d86c730d48c706d70042a3fdec1b8f12e99`。两次合并的文件树一致，保留第一父和指定上游的完整历史 |
 | 第一父 | 顶层 `reasoning_effort=high`，保留持久推理对象，当时未识别 GPT-6.3 的新规则 |
 | 指定上游 | 移除持久推理对象，仅嵌套 `reasoning.effort=medium` |
 | 合并候选 | 移除持久推理对象，顶层 `high` 和嵌套 `medium` 同时存在。转发结果记录 `medium` |
