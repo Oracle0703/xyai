@@ -714,7 +714,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 		firstClientMessage = liteFirstMessage
 	}
 	originalFirstClientMessage := firstClientMessage
-	if next, policyErr := applyOpenAIWSReasoningEffortPolicy(firstClientMessage, hooks); policyErr != nil {
+	if next, policyErr := applyOpenAIWSInheritedEffortPolicy(account, firstClientMessage, hooks, ""); policyErr != nil {
 		return NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, policyErr.Error(), policyErr)
 	} else {
 		firstClientMessage = next
@@ -750,6 +750,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	if initialRequestModel == "" {
 		initialRequestModel = openAIWSPassthroughRequestModelForFrame(firstClientMessage)
 	}
+	firstAstraEnabled := beginAstraWSTurn(c, initialRequestModel, true)
 	if hooks != nil && hooks.MapRequestModel != nil {
 		mappedModel, mapErr := hooks.MapRequestModel(1, initialRequestModel)
 		if mapErr != nil {
@@ -759,15 +760,18 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			firstClientMessage = s.ReplaceModelInBody(firstClientMessage, mappedModel)
 		}
 	}
+	// Keep the mapped session spelling, including its suffix, for a later
+	// model-less turn that may run with a different switch setting.
 	capturedSessionModel := openAIWSPassthroughPolicyModelForFrame(account, firstClientMessage)
-	if capturedSessionModel != "" && capturedSessionModel != strings.TrimSpace(gjson.GetBytes(firstClientMessage, "model").String()) {
-		firstClientMessage = s.ReplaceModelInBody(firstClientMessage, capturedSessionModel)
+	firstWireModel := openAIWSWireModel(account, initialRequestModel, capturedSessionModel, firstAstraEnabled)
+	if firstWireModel != "" && firstWireModel != strings.TrimSpace(gjson.GetBytes(firstClientMessage, "model").String()) {
+		firstClientMessage = s.ReplaceModelInBody(firstClientMessage, firstWireModel)
 	}
-	firstClientMessage, grokRequested, effortErr := prepareGrokAutoWSEffort(ctx, account, hooks, initialRequestModel, capturedSessionModel, firstClientMessage)
+	firstClientMessage, firstRequested, effortErr := prepareOpenAIWSTurnEffort(ctx, account, hooks, initialRequestModel, firstWireModel, originalFirstClientMessage, firstClientMessage, firstAstraEnabled)
 	if effortErr != nil {
 		return NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, effortErr.Error(), effortErr)
 	}
-	if next, policyErr := enforceOpenAIWSGPT63PersistentCeiling(firstClientMessage, firstNonEmpty(capturedSessionModel, initialRequestModel), hooks); policyErr != nil {
+	if next, policyErr := enforceOpenAIWSGPT63PersistentCeiling(firstClientMessage, firstNonEmpty(firstWireModel, initialRequestModel), hooks); policyErr != nil {
 		return NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, policyErr.Error(), policyErr)
 	} else {
 		firstClientMessage = next
@@ -796,7 +800,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 		firstClientMessage = accountScopedFirst
 	}
 	usageMeta := newOpenAIWSPassthroughUsageMeta(initialRequestModel, firstClientMessage)
-	updatedFirst, blocked, policyErr := s.applyOpenAIFastPolicyToWSResponseCreate(ctx, account, capturedSessionModel, firstClientMessage)
+	updatedFirst, blocked, policyErr := s.applyOpenAIFastPolicyToWSResponseCreate(ctx, account, firstWireModel, firstClientMessage)
 	if policyErr != nil {
 		return fmt.Errorf("apply openai fast policy on first ws frame: %w", policyErr)
 	}
@@ -832,10 +836,11 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	// 因此使用 atomic.Pointer[string] 在 filter（runClientToUpstream
 	// goroutine）和 OnTurnComplete / final result（runUpstreamToClient
 	// goroutine）之间同步当前 turn 的 usage metadata。
-	usageMeta.initFromFirstFrame(firstClientMessage, capturedSessionModel)
-	usageMeta.captureRequestedReasoningEffort(originalFirstClientMessage, capturedSessionModel)
-	if grokRequested != nil {
-		usageMeta.requestedReasoningEffort.Store(grokRequested)
+	usageMeta.initFromFirstFrame(firstClientMessage, firstWireModel)
+	if firstRequested != nil || (firstAstraEnabled && isAstraWSTurn(account, initialRequestModel, firstWireModel)) {
+		usageMeta.requestedReasoningEffort.Store(firstRequested)
+	} else {
+		usageMeta.captureRequestedReasoningEffort(originalFirstClientMessage, firstWireModel)
 	}
 	_, initialUpstreamModel := usageMeta.turnModels(initialRequestModel)
 	SetOpsUpstreamModel(c, initialUpstreamModel)
@@ -931,9 +936,9 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			statusCode,
 			truncateOpenAIWSLogValue(err.Error(), openAIWSLogValueMaxLen),
 		)
-		s.handleOpenAIWSDialTransientFailure(ctx, account, capturedSessionModel, dialErr)
+		s.handleOpenAIWSDialTransientFailure(ctx, account, firstWireModel, dialErr)
 		if statusCode == http.StatusTooManyRequests {
-			s.persistOpenAIWSRateLimitSignal(ctx, account, handshakeHeaders, nil, "rate_limit_exceeded", "rate_limit_error", strings.TrimSpace(err.Error()), capturedSessionModel)
+			s.persistOpenAIWSRateLimitSignal(ctx, account, handshakeHeaders, nil, "rate_limit_exceeded", "rate_limit_error", strings.TrimSpace(err.Error()), firstWireModel)
 			return s.newOpenAIWSRateLimitFailoverError(account, handshakeHeaders, nil, err.Error())
 		}
 		return s.mapOpenAIWSPassthroughDialError(err, statusCode, handshakeHeaders)
@@ -1064,6 +1069,9 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					payload = accountScopedPayload
 				}
 			}
+			var originalResponseCreate []byte
+			var astraEnabled bool
+			requestModelForThisFrame := ""
 			if isResponseCreate {
 				if responsesLite {
 					litePayload, _, liteErr := normalizeOpenAIResponsesLitePayloadForAccount(payload, account)
@@ -1072,24 +1080,24 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					}
 					payload = litePayload
 				}
-				originalResponseCreate := payload
-				if next, policyErr := applyOpenAIWSReasoningEffortPolicy(payload, hooks); policyErr != nil {
+				originalResponseCreate = payload
+				requestModelForThisFrame = firstNonEmpty(usageMeta.requestModelForFrame(payload), capturedSessionModel)
+				astraEnabled = beginAstraWSTurn(c, requestModelForThisFrame, false)
+				var inheritedModel string
+				if astraEnabled {
+					inheritedModel = usageMeta.sessionRequestModel
+				}
+				if next, policyErr := applyOpenAIWSInheritedEffortPolicy(account, payload, hooks, inheritedModel); policyErr != nil {
 					return payload, nil, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, policyErr.Error(), policyErr)
 				} else {
 					payload = next
 				}
-				usageMeta.captureRequestedReasoningEffort(originalResponseCreate)
 			}
 			turnNo := int(completedTurns.Load()) + 1
 			if turnNo < 2 {
 				turnNo = 2
 			}
-			requestModelForThisFrame := ""
 			if isResponseCreate {
-				requestModelForThisFrame = usageMeta.requestModelForFrame(payload)
-				if requestModelForThisFrame == "" {
-					requestModelForThisFrame = capturedSessionModel
-				}
 				if hooks != nil && hooks.BeforeRequest != nil {
 					if err := hooks.BeforeRequest(turnNo, payload, requestModelForThisFrame); err != nil {
 						return payload, nil, err
@@ -1133,17 +1141,20 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			if model == "" {
 				model = capturedSessionModel
 			}
-			if isResponseCreate && model != "" && model != strings.TrimSpace(gjson.GetBytes(payload, "model").String()) {
-				payload = s.ReplaceModelInBody(payload, model)
-			}
 			if isResponseCreate {
-				next, requested, err := prepareGrokAutoWSEffort(ctx, account, hooks, requestModelForThisFrame, model, payload)
+				model = openAIWSWireModel(account, requestModelForThisFrame, model, astraEnabled)
+				if model != "" && model != strings.TrimSpace(gjson.GetBytes(payload, "model").String()) {
+					payload = s.ReplaceModelInBody(payload, model)
+				}
+				next, requested, err := prepareOpenAIWSTurnEffort(ctx, account, hooks, requestModelForThisFrame, model, originalResponseCreate, payload, astraEnabled)
 				if err != nil {
 					return payload, nil, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, err.Error(), err)
 				}
 				payload = next
-				if requested != nil {
+				if requested != nil || (astraEnabled && isAstraWSTurn(account, requestModelForThisFrame, model)) {
 					usageMeta.requestedReasoningEffort.Store(requested)
+				} else {
+					usageMeta.captureRequestedReasoningEffort(originalResponseCreate)
 				}
 				if next, policyErr := enforceOpenAIWSGPT63PersistentCeiling(payload, model, hooks); policyErr != nil {
 					return payload, nil, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, policyErr.Error(), policyErr)

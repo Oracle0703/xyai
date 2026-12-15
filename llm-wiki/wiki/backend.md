@@ -2,7 +2,13 @@
 
 ## GPT-6.3 Astra 与推理等级
 
-- `internal/pkg/openai/constants.go` 的 `GPT63ModelID` 识别 `gpt-6.3-astra`、日期快照与已知后缀。转发保留日期快照。工具调用要求 Responses，透传和转换路径清理不支持的采样参数。拒绝 `none`、`minimal`，支持 low 至 max 及 Fast，不支持 Ultrafast。
+- 本地规则启停由 `backend/internal/service/openai_astra_switch.go` 的 `astraEffortEnabled` 判断。`withAstraHTTPSwitch` 按 HTTP 请求固定决定，`beginAstraWSTurn` 在每轮读取并复用于本轮重试。关闭时不再执行 Astra 专属的注入、模型后缀、会话继承覆盖、回放同步和压缩重算。通用分组策略、模型校验、Chat 默认值和 Grok 逻辑仍生效。操作见 [ops](ops.md#astra-紧急回退)。
+
+- 本地 [Astra 强度规则](../../docs/features/openai-astra-reasoning-effort-design-cn.md) 入口为 `backend/internal/service/openai_gateway_astra_effort.go`。仅限 OpenAI 账号和 GPT-6.3 Astra 实际目标。`astraModelChoice` 识别标准名、等价分隔符、可选 `openai/` 与已知档位后缀。用户直接指定日期快照、业务别名、其他命名空间均不适用。先按原名映射，命中后消除出站模型上的档位后缀。
+- `WithAstraOriginalEffort` 在 HTTP 分组改写前按协议保存原值。Chat 优先 `reasoning_effort`，Messages 优先 `thinking.type=disabled` 和 `output_config.effort`，Responses 与 WS 使用最后一条有效更新或 `reasoning.effort`。字段优先于模型后缀。明确 low 保留，其他默认 medium。上限 low 时缺省及 none、minimal 直接选 low，明确超限按组策略，minimal 上限明确拒绝。这些拒绝在选定账号后才发生，`ReportOpenAIAccountScheduleResult`（`openai_account_scheduler.go`）对 `IsReasoningEffortPolicyDenied` 直接返回，不计入账号健康与错误率。
+- WS 逐轮经 `prepareOpenAIWSTurnEffort`，清理回放项后重新定位最后有效的 `configuration_update`。池化和 HTTP 桥重建历史后，`syncAstraReplayEffort` 用本轮档位同步出站副本，避免历史指令覆盖当前选择。动态档位按标准值提取，保留 disabled，缺少顶层值不清空更新。验证用 `go test -tags=unit -count=1 -run '^TestAstra' ./internal/service ./internal/handler`。
+- `astraCompactEffort.forRetry` 只保留分组处理后的固定档位和有效更新。离开 Astra 时沿用目标协议的 none、minimal 和 OAuth mode 规则，不还原整块对象。按目标生效更新重算用量与首包超时，保留用户原始档位。
+- `internal/pkg/openai/constants.go` 的 `GPT63ModelID` 识别 `gpt-6.3-astra`、日期快照与已知后缀。转发保留日期快照。工具调用要求 Responses，透传和转换路径清理不支持的采样参数。通用模型校验拒绝 `none`、`minimal`，支持 low 至 max 及 Fast，不支持 Ultrafast。模型能力与本地实际出站档位分开维护。
 - `openai_reasoning_effort_policy.go` 先映射再限档。GPT-6.3 的 `disabled` 与公开 API 的 `reasoning.experimental.persistent` 对象表示持久推理。配置上限时按组策略拒绝或降到上限，降档移除该对象，保留其同级属性。`input[]` 每次检查最后一条可识别的 `configuration_update`。WS 使用别名时，映射前可能识别上一条固定等级，映射后才识别最新的 `disabled`，两个条目都可能被改写。
 - Chat 默认等级注入只检查固定等级字段与模型后缀。账号别名映射到 GPT-6.3 时，带 `reasoning.experimental.persistent` 对象的请求仍可能被补入顶层默认等级，直转降档后与嵌套等级不一致。复核 `applyDefaultOpenAIReasoningEffort` 时需同时检查两个字段及用量记录，见[合并审核第 6 节](../../docs/upstream-sync/2026-12-14-v0.2.29/review.md)。
 - HTTP 和 WebSocket 都要按最终模型复核持久推理。WS 池化及透传路径在模型映射后保留本地 `prepareGrokAutoWSEffort`，再调用 `enforceOpenAIWSGPT63PersistentCeiling`。本地 Grok 具体等级的求值仍由 `evaluateReasoningEffort` 处理。
@@ -239,7 +245,7 @@
 ## 0.2.0 合并增量
 
 - Group 新增 `force_openai_fast` 和 `free_openai_fast`，仅 OpenAI/Composite 分组有效且只通过管理 DTO 暴露。强制 Fast 会在 HTTP Responses/Chat/Messages/passthrough 与 WS `response.create` 上先写入 `service_tier=priority`，然后仍由全局 OpenAI Fast Policy 决定 pass/filter/block/force_priority；免费 Fast 只把用户 `actual_cost` 按 Standard 重算，上游 `total_cost`、`service_tier` 和账号成本审计仍保留 priority 口径。
-- OpenAI/Composite 分组的 reasoning effort 映射可用 `exact|prefix|suffix + model` 限定模型范围；匹配优先级为精确名 > 前/后缀 > 全局，同级选更长 pattern，再按配置顺序。映射后再应用 `max_reasoning_effort`；`max_reasoning_effort_over_limit=downgrade` 保持旧的自动降档，`deny` 则在 HTTP/WS 各路径拒绝超限请求并标记 local-policy business limited。未显式携带 effort 的请求仍不会被主动开启推理。
+- OpenAI/Composite 分组的 reasoning effort 映射可用 `exact|prefix|suffix + model` 限定模型范围；匹配优先级为精确名 > 前/后缀 > 全局，同级选更长 pattern，再按配置顺序。映射后再应用 `max_reasoning_effort`；`max_reasoning_effort_over_limit=downgrade` 保持旧的自动降档，`deny` 则在 HTTP/WS 各路径拒绝超限请求并标记 local-policy business limited。分组策略本身不补缺省等级。命中本地 GPT-6.3 Astra 规则时，另按本页首节处理。
 - Kimi PayG 和 Coding Plan 现在与 DeepSeek 一样支持显式 `responses` 及 adaptive 的原生 Responses 路径；Kimi 目标为 `/v1/responses`，DeepSeek 仍为 `/responses`。这些 CN Responses 上游按无状态处理：强制 `store=false`、删除 `previous_response_id`，adaptive 账号连通性测试同时验证 Chat Completions、Anthropic 和 Responses 端点。
 - OpenAI API Key 账号的 Chat Completions -> Responses 兼容路径会对 GPT-5/Codex 族、未显式给定 cache key 的 Chat 形状自动派生稳定 `prompt_cache_key`，并先混入 API Key ID 再生成上游 `session_id`；Responses 形状不自动派生，显式 key 仍走原有账号/租户隔离链。Agent Identity task recovery 必须保留已派生的 identity，不得在递归重试时二次隔离。
 - Anthropic Messages 出站 body 的 `fallbacks` 只在最终 `anthropic-beta` 含 `server-side-fallback-2026-07-01` 时保留，`fallback_credit_token` 需 server-side-fallback 或 fallback-credit beta 之一；否则在 CCH 签名前删除。Responses WS 上游在 active turn 未收到终态协议事件就 close/EOF 时必须按 relay failure 处理，不得仅因 WebSocket 正常 close handshake 报成功。

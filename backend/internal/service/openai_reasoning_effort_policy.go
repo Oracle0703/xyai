@@ -1,7 +1,6 @@
 package service
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -129,7 +128,7 @@ func IsReasoningEffortPolicyDenied(err error) bool {
 		return true
 	}
 	var mappingDenied *ReasoningEffortMappingDeniedError
-	return errors.As(err, &mappingDenied)
+	return errors.As(err, &mappingDenied) || errors.Is(err, errAstraIncompatibleLimit)
 }
 
 var reasoningEffortSeparatorRemover = strings.NewReplacer("-", "", "_", "", " ", "")
@@ -473,6 +472,13 @@ func WithOpenAIReasoningEffortPolicy(ctx context.Context, maxEffort string, mapp
 func WithOpenAIReasoningEffortPolicyForMessages(ctx context.Context, body []byte, maxEffort string, mappings []ReasoningEffortMapping, overLimit string) context.Context {
 	effort := gjson.GetBytes(body, "output_config.effort")
 	if effort.Type != gjson.String || strings.TrimSpace(effort.String()) == "" {
+		// Keep the full policy separate until the selected account is known.
+		// An ordinary Messages bridge still uses the filtered policy below.
+		if ctx != nil && isAstraEffortModel(astraHTTPClientModel(ctx, body)) {
+			ctx = context.WithValue(ctx, astraMessagesPolicyKey{}, openAIReasoningEffortPolicy{
+				maxEffort: maxEffort, overLimit: overLimit, mappings: append([]ReasoningEffortMapping(nil), mappings...),
+			})
+		}
 		if gjson.GetBytes(body, "thinking.type").String() != "disabled" {
 			maxEffort = ""
 		}
@@ -561,66 +567,37 @@ func applyReasoningEffortPolicy(body []byte, modelOverride, maxEffort string, ma
 	deny := hasMax && NormalizeMaxReasoningEffortOverLimit(overLimit) == ReasoningEffortOverLimitDeny
 	canonicalMax := NormalizeMaxReasoningEffort(maxEffort)
 
-	evaluateEffort := func(original string) (string, bool, error) {
+	result, changed := body, false
+	// Fixed fields and the active Codex update share mapping, denial and
+	// mutation rules. Return the original body if any field is denied.
+	applyAt := func(path, original string) error {
 		effective := original
 		if !gpt63PersistentOnly {
-			mappedVal, mapped := mapReasoningEffort(original, mappings, requestModel)
-			effective = mappedVal
-			if mapped && isReasoningEffortMappingDeny(effective) {
-				requested := normalizeReasoningEffortMappingSource(original)
-				if requested == "" {
-					requested = original
-				}
-				return "", false, &ReasoningEffortMappingDeniedError{Requested: requested}
+			var err error
+			effective, err = evaluateReasoningEffort(original, requestModel, mappings, canonicalMax, maxRank, deny)
+			if err != nil {
+				return err
 			}
 		}
-		if isGPT63PersistentEffort(requestModel, effective) {
-			if hasMax {
-				if deny {
-					return "", false, &ReasoningEffortOverLimitError{Requested: "disabled", Max: canonicalMax}
-				}
-				effective = canonicalMax
+		if hasMax && isGPT63PersistentEffort(requestModel, effective) {
+			if deny {
+				return &ReasoningEffortOverLimitError{Requested: "disabled", Max: canonicalMax}
 			}
-		} else if !gpt63PersistentOnly {
-			if currentRank, recognized := reasoningEffortRank(effective); recognized {
-				effective = NormalizeMaxReasoningEffort(effective)
-				if hasMax && currentRank > maxRank {
-					if deny {
-						return "", false, &ReasoningEffortOverLimitError{Requested: effective, Max: canonicalMax}
-					}
-					effective = canonicalMax
-				}
+			effective = canonicalMax
+		}
+		if effective != original {
+			if updated, err := sjson.SetBytes(result, path, effective); err == nil {
+				result, changed = updated, true
 			}
 		}
-		return effective, effective != original, nil
+		return nil
 	}
-
-	result := body
-	changed := false
 	for _, path := range []string{"reasoning.effort", "reasoning_effort", "output_config.effort"} {
-		field := gjson.GetBytes(result, path)
-		if !field.Exists() || field.Type != gjson.String {
-			continue
+		if original := strings.TrimSpace(gjson.GetBytes(result, path).Str); original != "" {
+			if err := applyAt(path, original); err != nil {
+				return body, false, err
+			}
 		}
-		original := strings.TrimSpace(field.String())
-		if original == "" {
-			continue
-		}
-
-		effective, mutated, err := evaluateEffort(original)
-		if err != nil {
-			return body, false, err
-		}
-		if !mutated {
-			continue
-		}
-
-		updated, err := sjson.SetBytes(result, path, effective)
-		if err != nil {
-			continue
-		}
-		result = updated
-		changed = true
 	}
 
 	// 公开 Responses API 用独立的持久推理配置，降档时不能同时保留该配置和固定档位。
@@ -646,55 +623,21 @@ func applyReasoningEffortPolicy(body []byte, modelOverride, maxEffort string, ma
 		changed = true
 	}
 
-	if bytes.Contains(result, []byte(responsesConfigurationUpdate)) || JSONMayEscapePlainASCII(result) {
-		input := parseRawJSONView(result).Get("input")
-		if input.IsArray() {
-			// Codex CLI durably appends configuration_update items to input[] across
-			// turns without removing prior updates until compaction. Evaluate only the
-			// latest recognized update so superseded historical entries neither lock
-			// out a compliant turn under deny nor mutate prompt-cache prefixes under
-			// downgrade, while trailing empty/unrecognized strings cannot shadow an
-			// active disallowed effort.
-			lastIdx := -1
-			lastEffort := ""
-			idx := 0
-			input.ForEach(func(_, item gjson.Result) bool {
-				curIdx := idx
-				idx++
-				if item.Get("type").Str != responsesConfigurationUpdate {
-					return true
-				}
-				field := item.Get("reasoning.effort")
-				if !field.Exists() || field.Type != gjson.String {
-					return true
-				}
-				original := strings.TrimSpace(field.String())
-				if original == "" {
-					return true
-				}
-				if normalizeReasoningEffortMappingSource(original) != "" || isGPT63PersistentEffort(requestModel, original) {
-					lastIdx = curIdx
-					lastEffort = original
-				}
-				return true
-			})
-			if lastIdx >= 0 {
-				effective, mutated, err := evaluateEffort(lastEffort)
-				if err != nil {
-					return body, false, err
-				}
-				if mutated {
-					updated, err := sjson.SetBytes(result, fmt.Sprintf("input.%d.reasoning.effort", lastIdx), effective)
-					if err == nil {
-						result = updated
-						changed = true
-					}
-				}
-			}
+	if idx, effort := latestReasoningEffortUpdate(result, requestModel); idx >= 0 {
+		if err := applyAt(fmt.Sprintf("input.%d.reasoning.effort", idx), effort); err != nil {
+			return body, false, err
 		}
 	}
 
 	return result, changed, nil
+}
+
+// Only the latest recognized update is active. Unknown updates cannot hide a
+// disallowed choice, and superseded entries stay intact for prompt caching.
+func latestReasoningEffortUpdate(body []byte, model string) (int, string) {
+	return lastResponsesEffort(body, func(raw string) bool {
+		return normalizeReasoningEffortMappingSource(raw) != "" || isGPT63PersistentEffort(model, raw)
+	})
 }
 
 func evaluateReasoningEffort(original, requestModel string, mappings []ReasoningEffortMapping, canonicalMax string, maxRank int, deny bool) (string, error) {
@@ -718,18 +661,17 @@ func evaluateReasoningEffort(original, requestModel string, mappings []Reasoning
 	return effective, nil
 }
 
-func applyOpenAIWSReasoningEffortPolicy(payload []byte, hooks *OpenAIWSIngressHooks) ([]byte, error) {
+func applyOpenAIWSInheritedEffortPolicy(account *Account, payload []byte, hooks *OpenAIWSIngressHooks, inheritedModel string) ([]byte, error) {
 	if hooks == nil || (hooks.MaxReasoningEffort == "" && len(hooks.ReasoningEffortMappings) == 0) {
 		return payload, nil
 	}
-	capped, changed, err := ApplyOpenAIReasoningEffortPolicy(payload, hooks.MaxReasoningEffort, hooks.ReasoningEffortMappings, hooks.MaxReasoningEffortOverLimit)
-	if err != nil {
-		return payload, err
+	// A missing model on an Astra continuation still observes scoped denials.
+	var override string
+	if isAstraRequest(account, inheritedModel) && strings.TrimSpace(gjson.GetBytes(payload, "model").String()) == "" {
+		override = inheritedModel
 	}
-	if changed {
-		return capped, nil
-	}
-	return payload, nil
+	out, _, err := applyReasoningEffortPolicy(payload, override, hooks.MaxReasoningEffort, hooks.ReasoningEffortMappings, hooks.MaxReasoningEffortOverLimit, false)
+	return out, err
 }
 
 // enforceOpenAIWSGPT63PersistentCeiling enforces max_reasoning_effort on GPT-6.3
@@ -744,14 +686,33 @@ func enforceOpenAIWSGPT63PersistentCeiling(payload []byte, model string, hooks *
 	if hooks == nil || strings.TrimSpace(hooks.MaxReasoningEffort) == "" || openai.GPT63ModelID(model) == "" {
 		return payload, nil
 	}
-	capped, changed, err := applyReasoningEffortPolicy(payload, model, hooks.MaxReasoningEffort, nil, hooks.MaxReasoningEffortOverLimit, true)
-	if err != nil {
-		return payload, err
+	out, _, err := applyReasoningEffortPolicy(payload, model, hooks.MaxReasoningEffort, nil, hooks.MaxReasoningEffortOverLimit, true)
+	return out, err
+}
+
+// Messages normally omits the ceiling for an unspecified effort. A model
+// rule that supplies a concrete default must still respect the group ceiling.
+func openAIHTTPReasoningPolicy(ctx context.Context, injectingDefault bool) openAIReasoningEffortPolicy {
+	if ctx == nil {
+		return openAIReasoningEffortPolicy{}
 	}
-	if changed {
-		return capped, nil
+	policy, bound := ctx.Value(openAIReasoningEffortPolicyContextKey{}).(openAIReasoningEffortPolicy)
+	if injectingDefault {
+		if original, ok := ctx.Value(astraMessagesPolicyKey{}).(openAIReasoningEffortPolicy); ok {
+			policy, bound = original, true
+		}
 	}
-	return payload, nil
+	if bound && (!injectingDefault || policy.maxEffort != "") {
+		return policy
+	}
+	if group, _ := ctx.Value(ctxkey.Group).(*Group); IsGroupContextValid(group) &&
+		(group.Platform == PlatformOpenAI || group.Platform == PlatformComposite || group.Platform == PlatformAnthropic) {
+		policy.maxEffort, policy.overLimit = group.MaxReasoningEffort, group.MaxReasoningEffortOverLimit
+		if !bound {
+			policy.mappings = group.ReasoningEffortMappings
+		}
+	}
+	return policy
 }
 
 // enforceOpenAIGPT63PersistentCeilingFromContext enforces the group's
@@ -762,19 +723,8 @@ func enforceOpenAIGPT63PersistentCeilingFromContext(ctx context.Context, account
 	if account == nil || account.Platform != PlatformOpenAI || openai.GPT63ModelID(upstreamModel) == "" {
 		return body, false, nil
 	}
-	maxEffort, overLimit := "", ""
-	if ctx != nil {
-		if policy, ok := ctx.Value(openAIReasoningEffortPolicyContextKey{}).(openAIReasoningEffortPolicy); ok {
-			maxEffort, overLimit = policy.maxEffort, policy.overLimit
-		} else if group, _ := ctx.Value(ctxkey.Group).(*Group); IsGroupContextValid(group) &&
-			(group.Platform == PlatformOpenAI || group.Platform == PlatformComposite || group.Platform == PlatformAnthropic) {
-			maxEffort, overLimit = group.MaxReasoningEffort, group.MaxReasoningEffortOverLimit
-		}
-	}
-	if strings.TrimSpace(maxEffort) == "" {
-		return body, false, nil
-	}
-	return applyReasoningEffortPolicy(body, upstreamModel, maxEffort, nil, overLimit, true)
+	policy := openAIHTTPReasoningPolicy(ctx, false)
+	return applyReasoningEffortPolicy(body, upstreamModel, policy.maxEffort, nil, policy.overLimit, true)
 }
 
 // ApplyOpenAIReasoningEffortPolicy is retained for OpenAI forwarding callers.

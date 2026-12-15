@@ -63,6 +63,51 @@ func newOpenAIWSDownstreamWriteContext(controlCtx context.Context, hooks *OpenAI
 	return context.WithTimeout(writeParent, timeout)
 }
 
+// A scheduler retry re-enters with the same Gin context and the current
+// response.create as its first frame. Only a new client turn reads the switch.
+func beginAstraWSTurn(c *gin.Context, clientModel string, first bool) bool {
+	const key = "openai_ws_astra_turn_enabled"
+	if first && c != nil {
+		if cached, ok := c.Get(key); ok {
+			return cached == true
+		}
+	}
+	enabled := isAstraEffortModel(clientModel) && astraEffortEnabled()
+	if c != nil {
+		c.Set(key, enabled)
+	}
+	return enabled
+}
+
+// Resolve the wire spelling only after channel/account mapping. A suffix on
+// the public ID still belongs to the client selection, including later turns.
+func openAIWSWireModel(account *Account, clientModel, upstreamModel string, enabled bool) string {
+	if enabled && isAstraRequest(account, clientModel) {
+		return astraWireModel(upstreamModel)
+	}
+	return upstreamModel
+}
+
+func isAstraWSTurn(account *Account, clientModel, upstreamModel string) bool {
+	return isAstraRequest(account, clientModel) && openai.GPT63ModelID(upstreamModel) == astraEffortModel
+}
+
+func prepareOpenAIWSTurnEffort(ctx context.Context, account *Account, hooks *OpenAIWSIngressHooks, clientModel, upstreamModel string, original, payload []byte, enabled bool) ([]byte, *string, error) {
+	if !enabled || !isAstraWSTurn(account, clientModel, upstreamModel) {
+		return prepareGrokAutoWSEffort(ctx, account, hooks, clientModel, upstreamModel, payload)
+	}
+	var policy openAIReasoningEffortPolicy
+	if hooks != nil {
+		policy.maxEffort, policy.overLimit = hooks.MaxReasoningEffort, hooks.MaxReasoningEffortOverLimit
+		policy.mappings = hooks.ReasoningEffortMappings
+	}
+	raw := astraClientEffort(original, "reasoning.effort", clientModel)
+	if err := checkAstraAliasPolicy(clientModel, raw, policy); err != nil {
+		return payload, nil, err
+	}
+	return normalizeAstraEffort(payload, "reasoning.effort", raw, policy)
+}
+
 func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 	ctx context.Context,
 	c *gin.Context,
@@ -200,6 +245,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		imageInputSize           string
 		payloadBytes             int
 		requestedReasoningEffort *string
+		astraEnabled             bool
 	}
 	ingressSessionOriginalModel := ""
 	activeTurnMetadata := ""
@@ -276,9 +322,15 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				nil,
 			)
 		}
-		requestedReasoningEffort := CanonicalRequestedReasoningEffort(normalized, strings.TrimSpace(values[1].String()))
+		originalModel := strings.TrimSpace(values[1].String())
+		requestedReasoningEffort := CanonicalRequestedReasoningEffort(normalized, originalModel)
 		normalized = s.applyOpenAIRequestLocale(ctx, c, account, normalized, "ws")
-		if next, policyErr := applyOpenAIWSReasoningEffortPolicy(normalized, hooks); policyErr != nil {
+		astraEnabled := beginAstraWSTurn(c, firstNonEmpty(originalModel, ingressSessionOriginalModel), turn == 1)
+		var inheritedModel string
+		if astraEnabled {
+			inheritedModel = ingressSessionOriginalModel
+		}
+		if next, policyErr := applyOpenAIWSInheritedEffortPolicy(account, normalized, hooks, inheritedModel); policyErr != nil {
 			return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, policyErr.Error(), policyErr)
 		} else {
 			normalized = next
@@ -300,7 +352,6 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			}
 		}
 
-		originalModel := strings.TrimSpace(values[1].String())
 		modelMissing := originalModel == ""
 		if originalModel == "" {
 			// 入站 WS 长会话里，部分客户端只在第一轮 response.create 上声明
@@ -422,12 +473,13 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			}
 		}
 		upstreamModel := normalizeOpenAIModelForUpstream(account, account.GetMappedModel(requestModel))
-		normalized, grokRequested, effortErr := prepareGrokAutoWSEffort(ctx, account, hooks, originalModel, upstreamModel, normalized)
+		upstreamModel = openAIWSWireModel(account, originalModel, upstreamModel, astraEnabled)
+		normalized, requested, effortErr := prepareOpenAIWSTurnEffort(ctx, account, hooks, originalModel, upstreamModel, trimmed, normalized, astraEnabled)
 		if effortErr != nil {
 			return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, effortErr.Error(), effortErr)
 		}
-		if grokRequested != nil {
-			requestedReasoningEffort = grokRequested
+		if requested != nil || (astraEnabled && isAstraWSTurn(account, originalModel, upstreamModel)) {
+			requestedReasoningEffort = requested
 		}
 		if modelMissing || upstreamModel != originalModel {
 			next, setErr := applyPayloadMutation(normalized, "model", upstreamModel)
@@ -527,6 +579,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			imageInputSize:           imageInputSize,
 			payloadBytes:             len(normalized),
 			requestedReasoningEffort: requestedReasoningEffort,
+			astraEnabled:             astraEnabled,
 		}, nil
 	}
 
@@ -794,6 +847,9 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 					turnReplayInput,
 					true,
 				)
+				if setInputErr == nil && currentBridgePayload.astraEnabled {
+					updatedPayload, setInputErr = syncAstraReplayEffort(account, currentBridgePayload.originalModel, updatedPayload)
+				}
 				if setInputErr != nil {
 					return fmt.Errorf("set websocket http bridge replay input: %w", setInputErr)
 				}
@@ -1137,6 +1193,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 	}
 
 	var rejectedFieldRetryState *openAIResponsesRejectedFieldRetryState
+	currentAstraEnabled := firstPayload.astraEnabled
 	sendAndRelay := func(turn int, lease *openAIWSConnLease, payload []byte, payloadBytes int, originalModel string, imageBillingModel string, imageSizeTier string, imageInputSize string, requestedReasoningEffort *string, allowPrevResponseRecovery bool) (*OpenAIForwardResult, error) {
 		responseModelObserver := &upstreamResponseModelObserver{}
 		if lease == nil {
@@ -1145,11 +1202,18 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		turnStart := time.Now()
 		wroteDownstream := false
 		upstreamPayload := payload
+		if currentAstraEnabled {
+			var err error
+			upstreamPayload, err = syncAstraReplayEffort(account, originalModel, payload)
+			if err != nil {
+				return nil, wrapOpenAIWSIngressTurnError("normalize_input", err, false)
+			}
+		}
 		if account.UsesOpenAICodexProtocol() {
 			// 与 HTTP 路径 applyCodexOAuthTransform 对齐：codex 后端只收列表形式的 input，
 			// 字符串会被以 "Input must be a list" 拒绝。只改发往原生上游 WS 的副本，
 			// 会话内保存的客户端载荷（跨轮前缀比对、http_bridge 路径）保持原样。
-			listPayload, converted, inputErr := normalizeOpenAIWSCodexStringInput(payload)
+			listPayload, converted, inputErr := normalizeOpenAIWSCodexStringInput(upstreamPayload)
 			if inputErr != nil {
 				return nil, wrapOpenAIWSIngressTurnError("normalize_input", inputErr, false)
 			}
@@ -2253,6 +2317,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		currentImageInputSize = nextPayload.imageInputSize
 		currentPayloadBytes = nextPayload.payloadBytes
 		currentRequestedReasoningEffort = nextPayload.requestedReasoningEffort
+		currentAstraEnabled = nextPayload.astraEnabled
 		rejectedFieldRetryState = newOpenAIResponsesRejectedFieldRetryState(currentPayload)
 		storeDisabled = s.isOpenAIWSStoreDisabledInRequestRaw(currentPayload, account)
 		if !storeDisabled {

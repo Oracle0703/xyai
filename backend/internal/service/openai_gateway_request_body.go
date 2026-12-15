@@ -1807,10 +1807,14 @@ func normalizeOpenAIOAuthResponsesCompatibilityBody(body []byte) ([]byte, bool, 
 }
 
 func normalizeGPT63ResponsesRequest(body []byte, model string) ([]byte, error) {
+	return normalizeGPT63ResponsesBody(body, body, model)
+}
+
+func normalizeGPT63ResponsesBody(body, validationBody []byte, model string) ([]byte, error) {
 	if openai.GPT63ModelID(model) == "" {
 		return body, nil
 	}
-	if err := validateGPT61RawEffort(body, model); err != nil {
+	if err := validateGPT61RawEffort(validationBody, model); err != nil {
 		return body, err
 	}
 	normalized, _, err := normalizeGPT6ResponsesSampling(body, model)
@@ -2236,23 +2240,30 @@ const responsesConfigurationUpdate = "configuration_update"
 // Responses clients can keep the top-level effort fixed for prompt caching.
 // Each input update takes effect from its position until another sets effort.
 func latestResponsesInputEffort(body []byte) string {
+	_, effort := lastResponsesEffort(body, nil)
+	return effort
+}
+
+func lastResponsesEffort(body []byte, accept func(string) bool) (int, string) {
 	if !bytes.Contains(body, []byte(responsesConfigurationUpdate)) && !JSONMayEscapePlainASCII(body) {
-		return ""
+		return -1, ""
 	}
 	input := parseRawJSONView(body).Get("input")
 	if !input.IsArray() {
-		return ""
+		return -1, ""
 	}
+	index, last := 0, -1
 	var latest string
 	input.ForEach(func(_, item gjson.Result) bool {
 		if item.Get("type").Str == responsesConfigurationUpdate {
-			if effort := strings.TrimSpace(item.Get("reasoning.effort").Str); effort != "" {
-				latest = effort
+			if effort := strings.TrimSpace(item.Get("reasoning.effort").Str); effort != "" && (accept == nil || accept(effort)) {
+				last, latest = index, effort
 			}
 		}
+		index++
 		return true
 	})
-	return latest
+	return last, latest
 }
 
 func explicitRequestedReasoningEffortFromBody(body []byte) string {

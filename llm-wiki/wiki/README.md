@@ -1,5 +1,9 @@
 # Sub2API llm-wiki 基线
 
+## GPT-6.3 Astra 本地推理强度
+
+用户请求 `gpt-6.3-astra` 或其等价拼写和已知档位后缀，且实际仍发往该型号时，保留明确的 low，其他默认 medium。缺省及 none、minimal 遇 low 上限取 low，minimal 上限不兼容。线上异常可[按实例立即停用或恢复旧程序](../../docs/features/openai-astra-reasoning-effort-design-cn.md#线上紧急回退)。详见 [backend](backend.md#gpt-63-astra-与推理等级)、[功能文档](../../docs/features/openai-astra-reasoning-effort-design-cn.md) 和 [上游合并检查](../../docs/upstream-sync/playbook.md#验证清单)。
+
 ## 上游同步 0.2.29（已随 `21a33d86c` 合入 main）
 
 GPT-6.3 Astra 的请求转换、模型映射与分组策略见 [backend](backend.md)。中转账号计费和自动用卡窗口见 [data-and-domain](data-and-domain.md)，表单行为见 [frontend](frontend.md)，冷却与拒绝规则见 [security-and-reliability](security-and-reliability.md)，Go 工具链见 [ops](ops.md)。[本轮审核](../../docs/upstream-sync/2026-12-14-v0.2.29/review.md)

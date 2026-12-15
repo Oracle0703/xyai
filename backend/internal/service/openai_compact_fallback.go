@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 )
@@ -261,7 +262,24 @@ func (s *OpenAIGatewayService) prepareOpenAICompactFallbackRetry(
 	if fallbackModel == "" || strings.EqualFold(fallbackModel, currentModel) {
 		return currentBody, "", false
 	}
+	snapshot := astraCompactEffortFromContext(c)
+	if snapshot != nil && (openai.GPT63ModelID(currentModel) != "" || openai.GPT63ModelID(fallbackModel) != "") {
+		// Preserve only candidates from this retry. OAuth may strip a suffix
+		// when resolving the global compact target.
+		snapshot.retryTarget = fallbackModel
+		if _, matched := account.ResolveCompactMappedModel(requestedModel); !matched && s.cfg != nil && !account.IsOpenAIPassthroughEnabled() {
+			snapshot.retryTarget = account.GetMappedModel(s.cfg.Gateway.OpenAICompactModel)
+		}
+		fallbackModel = astraWireModel(fallbackModel)
+	}
 	retryBody := ReplaceModelInBody(currentBody, fallbackModel)
+	if snapshot != nil && snapshot.retryTarget != "" {
+		var err error
+		retryBody, err = snapshot.forRetry(account, retryBody, currentModel, fallbackModel)
+		if err != nil {
+			return currentBody, "", false
+		}
+	}
 	retryBody, err := normalizeGPT63ResponsesRequest(retryBody, fallbackModel)
 	if err != nil {
 		return currentBody, "", false

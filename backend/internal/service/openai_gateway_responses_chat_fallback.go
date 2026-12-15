@@ -55,7 +55,7 @@ func (s *OpenAIGatewayService) forwardResponsesViaRawChatCompletions(
 		return nil, fmt.Errorf("resolve responses tools: %w", err)
 	}
 	billingModel := resolveOpenAIForwardModel(account, originalModel, "")
-	upstreamModel := normalizeOpenAIModelForUpstream(account, billingModel)
+	upstreamModel, validationBody := astraHTTPWire(ctx, account, body, normalizeOpenAIModelForUpstream(account, billingModel))
 	if cappedBody, changed, policyErr := enforceOpenAIGPT63PersistentCeilingFromContext(ctx, account, upstreamModel, body); policyErr != nil {
 		if IsReasoningEffortPolicyDenied(policyErr) {
 			writeOpenAIReasoningEffortPolicyDeniedResponse(c, policyErr)
@@ -63,11 +63,12 @@ func (s *OpenAIGatewayService) forwardResponsesViaRawChatCompletions(
 		return nil, policyErr
 	} else if changed {
 		body = cappedBody
+		validationBody = cappedBody
 		if responsesReq.Reasoning != nil {
 			responsesReq.Reasoning.Effort = gjson.GetBytes(body, "reasoning.effort").String()
 		}
 	}
-	if err := validateGPT61CompatRequest(body, upstreamModel); err != nil {
+	if err := validateGPT61CompatRequest(validationBody, upstreamModel); err != nil {
 		writeOpenAIResponsesFallbackError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, err
 	}

@@ -327,6 +327,12 @@ cd deploy
 
 该脚本面向本地开发和人工运维, 不提供生产级持续重启监管。shell 语法与 fixture 测试由 `.github/workflows/backend-ci.yml` 的 macOS `shell` job 执行 `/bin/bash -n deploy/apple-container.sh` 和 `/bin/bash deploy/tests/apple-container-test.sh`; Windows 本机没有 bash 时可依赖该 CI 关卡, 不要用 PowerShell 解释脚本。
 
+## Astra 紧急回退
+
+适用于已经部署本版本的 Linux 实例，118、124 分别操作。默认路径下，`sudo touch /etc/sub2api-astra-effort.disabled` 停用本地强度限制，`sudo unlink /etc/sub2api-astra-effort.disabled` 重新启用。不需重启，下一次 HTTP 请求或已有 WS 的下一轮生效。标记检查失败时旁路本地规则，状态变化查看 `[Astra] local effort rule`。若配置了 `SUB2API_ASTRA_EFFORT_DISABLE_FILE`，使用该绝对路径。不要把标记放在发布树或共享网络目录。
+
+本功能首次上线应先创建禁用标记，先验证一个站点。源码部署时将下文构建输出改为 `bin/server.next`，不要直接覆盖 `bin/server`。按[首次发布与备份](../../docs/features/openai-astra-reasoning-effort-design-cn.md#首次发布与备份)安装并使用 `tools/astra_release.py`。新程序不能启动或热关闭无效时，已完成此工具备份的主机可执行 `sudo /usr/local/sbin/xyai-astra-release rollback`。工具仅恢复同机应用二进制，须确认数据库与配置兼容。验证用 `python -B -m unittest discover -s tools -p test_astra_release.py`。
+
 ## 生产源码部署
 
 生产服务器源码部署基线:

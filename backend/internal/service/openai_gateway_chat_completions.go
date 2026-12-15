@@ -133,7 +133,8 @@ func (s *OpenAIGatewayService) ForwardAsChatCompletions(
 	promptCacheKey string,
 	defaultMappedModel string,
 ) (*OpenAIForwardResult, error) {
-	body, requestedEffort, err := s.prepareGrokAutoHTTPEffort(ctx, c, account, body, APIProtocolChatCompletions, defaultMappedModel)
+	ctx = withAstraHTTPSwitch(ctx, astraHTTPClientModel(ctx, body))
+	body, requestedEffort, err := s.prepareOpenAIHTTPEffort(ctx, c, account, body, APIProtocolChatCompletions, defaultMappedModel)
 	if err != nil {
 		return nil, err
 	}
@@ -254,8 +255,8 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 	// 2. Resolve model mapping early so compat prompt_cache_key injection can
 	// derive a stable seed from the final upstream model family.
 	billingModel := resolveOpenAIForwardModel(account, originalModel, defaultMappedModel)
-	upstreamModel := normalizeOpenAIModelForUpstream(account, billingModel)
-	if err := validateGPT61CompatRequest(body, upstreamModel); err != nil {
+	upstreamModel, validationBody := astraHTTPWire(ctx, account, body, normalizeOpenAIModelForUpstream(account, billingModel))
+	if err := validateGPT61CompatRequest(validationBody, upstreamModel); err != nil {
 		writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, err
 	}

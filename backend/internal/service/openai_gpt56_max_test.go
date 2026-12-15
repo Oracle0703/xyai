@@ -45,9 +45,14 @@ func TestForwardPreservesMaxInPayloadAndUsage(t *testing.T) {
 				require.NoError(t, err)
 				require.NotNil(t, result)
 				require.Equal(t, tc.upstream, gjson.GetBytes(upstream.lastBody, "model").String())
-				require.Equal(t, "max", gjson.GetBytes(upstream.lastBody, "reasoning.effort").String())
+				want := "max"
+				if requestedModel == "gpt-6.3-astra" {
+					want = "medium"
+					require.Equal(t, "max", optionalStringValue(result.RequestedReasoningEffort))
+				}
+				require.Equal(t, want, gjson.GetBytes(upstream.lastBody, "reasoning.effort").String())
 				require.NotNil(t, result.ReasoningEffort)
-				require.Equal(t, "max", *result.ReasoningEffort)
+				require.Equal(t, want, *result.ReasoningEffort)
 				usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
 				billingRepo := &openAIRecordUsageBillingRepoStub{result: &UsageBillingApplyResult{Applied: true}}
 				usageService := newOpenAIRecordUsageServiceWithBillingRepoForTest(usageRepo, billingRepo, &openAIRecordUsageUserRepoStub{}, &openAIRecordUsageSubRepoStub{}, nil)
@@ -56,7 +61,7 @@ func TestForwardPreservesMaxInPayloadAndUsage(t *testing.T) {
 				})
 				require.NoError(t, err)
 				require.NotNil(t, usageRepo.lastLog)
-				require.Equal(t, "max", *usageRepo.lastLog.ReasoningEffort)
+				require.Equal(t, want, *usageRepo.lastLog.ReasoningEffort)
 				require.Equal(t, "max", *usageRepo.lastLog.RequestedReasoningEffort)
 			})
 		}

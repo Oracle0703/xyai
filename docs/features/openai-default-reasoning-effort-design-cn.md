@@ -9,7 +9,7 @@
 
 ## 2. 注入点与覆盖面
 
-`backend/internal/service/openai_gateway_chat_completions.go` 的 `ForwardAsChatCompletions` 先处理本地 Grok 自动强度，再进入 `forwardAsChatCompletions`。其中 `applyDefaultOpenAIReasoningEffort` 在协议分流前只执行一次。原生 Chat 读取顶层 `reasoning_effort`，Chat 转 Responses 时由协议转换层映射为 `reasoning.effort`。
+`backend/internal/service/openai_gateway_chat_completions.go` 的 `ForwardAsChatCompletions` 先通过 `prepareOpenAIHTTPEffort` 处理 [GPT-6.3 Astra 专属规则](openai-astra-reasoning-effort-design-cn.md) 或 Grok 自动强度，再进入 `forwardAsChatCompletions`。其中 `applyDefaultOpenAIReasoningEffort` 在协议分流前只补缺省字段。命中 Astra 规则的请求已经写入档位，未传强度默认使用 medium，分组上限为 low 时使用 low。该选择不受全局 Chat 默认值开关影响。原生 Chat 读取顶层 `reasoning_effort`，Chat 转 Responses 时由协议转换层映射为 `reasoning.effort`。
 
 `openai_gateway_request_body.go` 中的 `deriveOpenAIReasoningEffortFromModel` 识别模型后缀。判断客户端是否已指定等级要用原始字段的 `Exists()`，不能依赖用量提取函数的返回值。
 

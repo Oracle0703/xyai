@@ -2,6 +2,10 @@
 
 ## OpenAI 模型冷却与分组上限
 
+- [Astra 紧急开关](ops.md#astra-紧急回退) 仅检查运维控制的本机绝对路径，不读取文件内容，不接受请求头或请求体指定路径。关闭只停用本地定制，原有分组拒绝与准入继续生效。部署和回退须校验 systemd 账号、运行与磁盘程序、可信候选和旧版备份的 SHA-256。健康检查不等同于真实网关验收。
+
+- `gpt-6.3-astra` 的本地 low/medium 规则仅作用于原始公开名与实际模型均命中的 OpenAI 请求。Messages 在注入前检查原始与切组后的声明，其他协议字段不得掩盖拒绝。主名、等价名和强度后缀均受精确拒绝约束，WS 续轮按会话继承。未指定档位或 none、minimal 遇 low 上限时，即使策略为 deny 也选 low。本地策略拒绝不计入所选账号的健康与调度错误率，避免被拒请求拖累正常账号。明确超限按原分组处理，minimal 上限无法满足模型最低档位时本地拒绝，不向上游发无效等级。详见 [Astra 强度规则](../../docs/features/openai-astra-reasoning-effort-design-cn.md)。
+
 - `Account.modelRateLimitKeysForRequest` 在有模型限流记录时同时检查原映射键和实际转发模型的规范键，避免别名绕过冷却。图片生成仍有独立限流键。
 - `openAIWSReasoningEffortPolicyForAccount` 在 Composite 池选中 OpenAI 账号后传入分组策略。WS 透传首帧和后续 `response.create` 都检查持久推理上限，拒绝时以策略错误关闭。HTTP 转发也按解析后的模型复核，避免仅检查客户端别名。
 - 未选中的窗口不会触发自动用卡，但仍受普通自动暂停规则约束。该窗口达到暂停阈值且未设置相应的 `auto_pause_*_disabled` 时，即使有可用卡，调度也会暂停账号。见 `openai_gateway_scheduling.go` 与 `openai_quota_auto_reset.go`。
@@ -499,7 +503,7 @@ Anthropic OAuth/SetupToken 请求体默认启用客户端 dateline 归一化(`en
 - `ResolveThinkingProtocol(model)` 按厂商前缀判定协议族: `anthropic-strict`(claude-/opus-/sonnet-/haiku-, 缺失/非法签名应剥离)、`passback-required`(deepseek-/kimi-/moonshot-/glm-/minimax-/qwen*-thinking, 历史 thinking block 必须原样回传, 预过滤会导致上游 400)、`unknown`(其他, 保守不剥离)。
 - 传入的 model 语义随调用路径不同: Anthropic gateway 传 `mappedModel`(账号 model mapping 后的上游 model), Gemini messages compat 传 `originalModel`(客户端 Anthropic 请求 model)。改 `FilterThinkingBlocksForRetry` 调用时要传对路径对应的 model。
 - 国产模型 `thinking.type=enabled` 走 fallback: `ApplyThinkingEnabledFallback`(`gateway_request.go`)在 billingModel 判定后按需补 `reasoning_effort` 默认值; MiniMax M 系列 `thinking.type=enabled` 改写为 adaptive。Responses->Chat fallback 路径必须在 `billingModel` 算出后再调用。
-- `/v1/chat/completions` 缺省 effort 注入(`applyDefaultOpenAIReasoningEffort`, 开关 `gateway.openai_default_reasoning_effort` 默认空=关闭): 同样在 billingModel 算出后判定, **强制模型门控**只对 `SupportsOpenAIReasoningEffort`(gpt-5.x / o 系列)的推理模型注入——向 gpt-4o / 第三方模型注入 `reasoning_effort` 会被官方上游 400 拒绝, 故门控不可省。用 `gjson.Exists()` 判定"是否已指定"而非归一化值, 避免覆盖客户端显式的 `none`/`minimal`; 模型名后缀(`gpt-5-high`)也视为已指定; gate `messages` 存在排除 Responses-shape 透传。默认空=零行为变更, opt-in。
+- `/v1/chat/completions` 缺省 effort 注入(`applyDefaultOpenAIReasoningEffort`, 开关 `gateway.openai_default_reasoning_effort` 默认空=关闭): 同样在 billingModel 算出后判定, **强制模型门控**只对 `SupportsOpenAIReasoningEffort`(GPT 主版本 ≥ 5 / o1、o3、o4)的推理模型注入——向 gpt-4o / 第三方模型注入 `reasoning_effort` 会被官方上游 400 拒绝, 故门控不可省。用 `gjson.Exists()` 判定"是否已指定"而非归一化值, 避免覆盖客户端显式的 `none`/`minimal`; 模型名后缀(`gpt-5-high`)也视为已指定; gate `messages` 存在排除 Responses-shape 透传。默认关闭。命中本地 Astra 规则时已写入档位，不再由全局配置补值。
 
 Codex CLI only 客户端限制(`openai_client_restriction_detector.go` / `engine_fingerprint_signal.go`):
 

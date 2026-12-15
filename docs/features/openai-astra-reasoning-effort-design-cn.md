@@ -1,0 +1,130 @@
+# GPT-6.3 Astra 推理强度限制
+
+## 线上紧急回退
+
+以下命令用于已部署本版本的 Linux 主机。118 和 124 各自生效，先处理受影响的实例。没有部署本版本时，创建标记不会改变现有服务。
+
+| 情况 | 在目标主机执行 | 验证 |
+| --- | --- | --- |
+| 服务可用，Astra 请求异常 | `sudo touch /etc/sub2api-astra-effort.disabled` | 无需重启。下一次请求或已有 WS 的下一轮恢复原网关策略 |
+| 确认恢复后重新启用 | `sudo unlink /etc/sub2api-astra-effort.disabled` | 只移除本功能的标记。新请求再次执行 low / medium 规则 |
+| 应用无法启动，或关闭规则仍不正常 | `sudo /usr/local/sbin/xyai-astra-release rollback` | 要求已通过下文工具备份并发布。仅重启 `sub2api.service`，回读运行中二进制哈希与本机健康状态 |
+| 核对发布和备份 | `sudo /usr/local/sbin/xyai-astra-release status` | 对比旧版、候选、磁盘和运行进程的 SHA-256。该命令不切换版本 |
+
+默认启用。每个命中的 HTTP 请求、每个 WS `response.create` 各检查一次本地标记，当前请求、同轮重试和历史重放复用同一决定。已经发送的请求和历史内容不追溯修改。关闭时同时停用本地档位注入、后缀移除、Astra 专属模型继承、回放同步和压缩换模处理。原有分组映射与拒绝、Chat 默认档位、Grok 逻辑和模型兼容校验继续生效。
+
+标记只看路径是否存在，不读文件内容。路径只能由运维控制，放在服务进程可访问的本地文件系统。自定义位置可在启动环境指定 `SUB2API_ASTRA_EFFORT_DISABLE_FILE` 的绝对路径，之后在该路径创建或移除文件即可。使用自定义路径时不得再用上表默认路径。相对路径或权限等检查异常会停用本地规则。Windows 本地开发未指定路径时保持启用。首次判断及状态变化会记录 `[Astra] local effort rule enabled=...`，`marker_check_failed=true` 表示标记检查异常。该记录在下一次命中时产生。
+
+**回退验收** 先确认本机 `/health` 返回 HTTP 200 且 `status=ok`，再验证真实转发。选择允许 max 且没有额外映射的专用测试分组，比较同一请求的用户档位和实际出站档位。请求 max 时，开启应为 max / medium，关闭应为 max / max。另测未传档位、已有 WS 续轮及其他模型。仅有健康通过不能证明推理档位正常。
+
+## 首次发布与备份
+
+推荐先写入禁用标记，在一台主机上完成替换，确认关闭状态与旧版一致，再移除标记启用。验证后再处理另一台。发布工具不操作标记。先确认旧版与本次候选使用兼容的数据库结构和配置。此功能没有新增迁移，应用重启仍会按项目原有流程检查其他待执行迁移。
+
+1. 按 [生产源码部署](../../llm-wiki/wiki/ops.md#生产源码部署) 逐机核实 `systemctl show sub2api.service -p User -p Group -p ExecStart -p MainPID`、进程监听端口及健康路径。工具适用 Linux、Python 3.8+、`sub2api` 账号和直接执行绝对路径 `server` 的 systemd 服务。拒绝符号链接或目标不符。用受信任的已审核工具副本安装，不能让应用用户写入运维工具。
+2. 先构建前端，再按现有嵌入式后端构建命令将输出改为 **同目录 `bin/server.next`**。不可预先覆盖正在运行的 `bin/server`。核对可信构建产物 SHA-256，保留足够空间存放新旧程序与临时文件。
+3. 以下在仓库根目录运行。示例路径及端口来自 118 的历史部署，必须替换为目标机实测值。`EXPECTED_SHA256` 填本次可信候选的 SHA-256。
+
+```bash
+sudo install -o root -g root -m 0750 tools/astra_release.py /usr/local/sbin/xyai-astra-release
+sudo touch /etc/sub2api-astra-effort.disabled
+sudo /usr/local/sbin/xyai-astra-release status
+sudo /usr/local/sbin/xyai-astra-release deploy \
+  --candidate /opt/sub2api/backend/bin/server.next --port 52997 \
+  --sha256 "${EXPECTED_SHA256:?请提供候选程序的可信 SHA-256}"
+```
+
+[发布工具](../../tools/astra_release.py) 先核对当前服务、运行文件、候选哈希及本机健康，将旧程序和清单保存在 root 专属的 `/var/lib/xyai-astra-release/saved/`，校验成功才在同目录原子替换。重启命令失败、运行哈希不符或重启后 60 秒健康检查窗口内未恢复，会尝试自动回退，发布命令以非零退出并报告回退是否确认。60 秒不包含 systemd 命令耗时。断电或进程被强制终止后可用手动回退命令。
+
+该工具只管理这一对版本，不会覆盖不同的备份或回退无关版本。已恢复且健康时再次执行不会再重启。回退不修改 Git、数据库、配置、Nginx 或 Redis。若备份未创建、损坏、服务指向其他程序或回退未确认，停止后续发布，检查 `status`、`journalctl -u sub2api` 和可信发布备份。二进制切换会中断当前连接，优先使用热开关。
+
+## 适用范围
+
+网关只对同时符合下列条件的用户请求执行本地规则。
+
+- 客户端原始模型为 `gpt-6.3-astra` 或等价拼写。沿用 OpenAI 的大小写与分隔符归一化，允许一个 `openai/` 前缀，以及 `none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` 档位后缀。
+- 本次选中的账号属于 OpenAI，渠道和账号映射后的实际模型经 `openai.GPT63ModelID` 识别为同一型号。
+
+例如，`gpt_6.3_astra`、`openai/gpt-6.3-astra`、`gpt-6.3-astra-max` 均命中。先按原名路由和映射，再消费强度后缀，不能让后缀覆盖实际档位。账号将标准名固定到 6.3 日期快照时生效并保留快照。
+
+客户端直接请求日期快照、`-openai-compact`、其他命名空间、其他模型或映射到 Astra 的业务别名时不生效。用户请求 Astra 但实际转给其他型号时，沿用该型号的规则。HTTP 和 WebSocket 都按本次转发判断。
+
+## 档位与优先级
+
+| 用户本轮选择 | 网关目标档位 |
+| --- | --- |
+| 明确指定 `low` | `low` |
+| 未指定有效档位，或 `none`、`minimal` | 默认 `medium`。分组上限为 `low` 时使用 `low`，即使超限策略为 `deny` 也可转发 |
+| `medium`、`high`、`xhigh`、`max` | 通过原有分组检查后使用 `medium`，仍受更严格上限约束 |
+| 其他未识别档位 | `medium` |
+| Codex 的 `disabled` 或 Responses 的 `reasoning.experimental.persistent` 对象 | 移除持久推理设置，使用 `medium`，保留同级配置 |
+
+- Responses 和 WS 优先取本轮最后一条可识别的 `configuration_update`，再看持久推理及显式字段，最后才看模型后缀。Chat 优先用 `reasoning_effort`，Responses 优先用 `reasoning.effort`。例如 `-max` 配显式 low 按 low，`-low` 配显式 high 按 high 检查后转为 medium。动态更新使用规范值，`l-ow` 记 low，`x-high` 记 xhigh，保留 disabled。
+- Messages 的原生声明优先。先看 `thinking.type=disabled`（对应 none），再看 `output_config.effort`。在首次分组改写前保存用户选择。切换分组后要检查原值和当前声明，映射拒绝优先。即使混入其他协议字段，也不能掩盖拒绝。先检查声明，再检查目标档位，403 应说明真实原因。
+- 规范化上限及超限动作。显式超限仍按组策略降档或拒绝。若上限为 `minimal`，Astra 无可用档位，网关拒绝并说明最低档位为 low，既有前置拒绝仍可先行生效。不能用改写为 medium 绕过拒绝。
+- 本地拒绝发生在选定账号之后，与账号无关。`ReportOpenAIAccountScheduleResult` 遇到策略拒绝直接返回，不计入账号健康与调度错误率。
+- 不改变全局 Chat 默认配置、工具和 Fast 策略。兼容层删除回放项后重新定位当前更新，WS 池化和 HTTP 桥补回历史后只同步实际出站副本。缺少顶层档位时不向历史写入空值。
+- 热开关仅由本机运维控制，不增加后台表单、数据库字段或管理 API。客户端无需修改。
+
+## 代码地图
+
+以下文件位于 `backend/internal/`。
+
+| 位置 | 维护要点 |
+| --- | --- |
+| `service/openai_astra_switch.go` | `astraEffortEnabled` 检查本机文件，`withAstraHTTPSwitch` 固定 HTTP 请求决定。WS 由 `beginAstraWSTurn` 按轮读取。关闭时原始分组策略仍保留。 |
+| `handler/composite_platform.go` | 在分组策略前通过 `WithAstraOriginalEffort` 保存用户本轮选择，区分持久推理和降档后的固定档位。 |
+| `service/openai_gateway_astra_effort.go` | `astraModelChoice` 限制等价拼写范围，`normalizeAstraEffort` 判定档位。优先取 Composite 公开模型，再取渠道映射前模型，直接调用时回退请求体。 |
+| `service/openai_gateway_forward.go`、`openai_gateway_chat_completions*.go`、`openai_gateway_messages*.go`、`openai_gateway_responses_chat_fallback.go` | 在协议转换前改写强度，保留原始路由名。`astraHTTPWire` 在映射后处理强度后缀。Messages 续链和身份恢复重试复用已处理的请求，不重复进入公开包装函数。 |
+| `service/openai_reasoning_effort_policy.go`、`openai_gateway_request_body.go` | `lastResponsesEffort` 共用输入扫描，`latestReasoningEffortUpdate` 只接受可识别的更新。固定字段与更新指令共用映射和限档逻辑。`openAIHTTPReasoningPolicy` 区分分组原有行为和主动补值时的上限检查。 |
+| `service/openai_ws_forwarder_ingress.go`、`openai_ws_v2_passthrough_adapter.go` | 池化、透传及 HTTP 桥逐轮处理。续轮可省略模型并继承会话模型，切换模型后重新判断。 |
+| `service/openai_compact_fallback.go`、`openai_gateway_passthrough.go` | 原生压缩重试换模时，离开 Astra 要恢复分组处理后的原档位，回到 Astra 要重新计算并取回用户原始档位。计费以实际成功的请求为准。 |
+
+## 压缩换模边界
+
+原生 `/v1/responses` 的 `stream=true` 与 `compaction_trigger` 组合、旧版 `/responses/compact` 都要检查。剥离后缀后目标与首发相同就不再重试。
+
+- 只保存分组处理后的固定值、最新有效更新和用户原始选择。沿用已经清洗过的重试请求，不整块写回 `reasoning`、`thinking` 或 `output_config`，不重放 Astra 专属持久推理。保留摘要和无关实验字段。
+- 以回退账号和协议处理 none、OAuth 的 `reasoning.mode` 及 minimal。普通转发将适用的 minimal 改为 none，透传保持其既有做法。OAuth 将 pro 转换成 max 后再次检查上限，不重复执行映射。若移除不兼容的活动更新会暴露旧指令，优先使用合法的原固定档位；不能安全恢复时放弃这次重试。
+- 重算实际强度时，当前有效更新优先于固定字段。后缀候选只来自回退目标，不能借用首发模型的高档后缀。流式首包超时也要随实际档位更新。两次实际目标均为其他型号时不执行 Astra 重算。
+
+`OpenAIForwardResult.RequestedReasoningEffort` 保存原始档位，持久推理分别记录 `disabled` 或 `persistent`，未声明时可为空。`ReasoningEffort` 用于实际出站与计费。OpenAI 用量入库沿用 `coalesceRequestedReasoningEffort`，请求档位为空时用实际值回填。仅凭两列都为 medium 无法区分用户主动选择与网关补值。
+
+## 合并验收
+
+这是本地转发规则。上游仍可维护模型原生支持的档位和目录元数据。合并时按 [上游同步手册](../upstream-sync/playbook.md#验证清单) 保留上述调用点与行为测试，在 `backend` 目录执行以下命令。
+
+```powershell
+go test -tags=unit -count=1 -v ./internal/service ./internal/handler -run '^(TestAstra|TestForwardPreservesMaxInPayloadAndUsage|TestGPT63)'
+```
+
+| 必须实际运行的测试 | 核对内容 |
+| --- | --- |
+| `TestAstraSwitch*`、`TestAstraWSSwitchBetweenTurns`、`TestAstraWSRetryKeepsTurnDecision` | 运行中启停、同请求/同轮决定不变、已有 WS 下轮生效，以及关闭后恢复原校验、模型名和用量。 |
+| `TestAstraHTTPForwardedReasoningEffort` | 真实转发函数与模拟上游，核对原生、透传、协议转换、流式、全局默认、更新指令和用量。 |
+| `TestAstraOriginalSelectionAndScope`、`TestAstraHTTPGroupDefaultsAndReplay` | 渠道和 Composite 别名、缺省档位、low 上限下的 none / minimal、分组不兼容和空值防护。 |
+| `TestAstraPolicyDenialIsNotAnAccountFailure` | 三类本地策略拒绝不改变账号错误率，真实上游失败仍计入。 |
+| `TestAstraMessagesGroupSwitch`（handler）、`TestAstraMessages*`（service） | 切组前原值、普通和账号池分流、声明值拒绝、日期快照与主名精确拒绝、续链重试和用量。 |
+| `TestAstraWSTurnEffort`、`TestAstraWSMissingEffortHonorsStricterGroupLimit`、`TestAstraWSPassthroughSessionSwitchAndScopedDeny` | 三种 WS 路径的逐轮请求与用量、继承、换模、输入下标变化、降档和拒绝。HTTP 桥还要确认历史回放后顶层字段与最后有效更新一致。 |
+| `TestAstraWSModelEffortAndInheritance` | 不同模型名、强度后缀、显式覆盖和会话继承。 |
+| `TestAstraCompactFallbackEffort`、`TestAstraCompactRetryGuardrails`、`TestAstraLegacyCompactNeverRetriesSameModelWithSuffix` | 真实流式压缩请求形状、普通与透传的清洗差异、动态更新、组上限及同名去重。 |
+| `TestForwardPreservesMaxInPayloadAndUsage`、`TestGPT63*` | 保留流式和非流式的原始 max / 实际 medium 断言，同时保留旧型号、别名和模型原生能力的对照。 |
+
+## 验证状态
+
+2026-12-14 在 `feature/hy/10248_astra_reasoning_effort` 本地验证。上方合并验收命令通过 44 个顶层测试，无跳过（2026-12-15 补充 low 上限与账号统计用例后复跑）。包括 31 个 HTTP 转发场景、19 个流式压缩重试场景、三条 WebSocket 路径各 24 轮对话，以及 Messages 跨组选择、精确拒绝、内部重试与用量记录。
+
+热关闭后与 `main@24b8b9f34` 对照 7,764 个 HTTP 场景和 10 个跨组 Messages 场景，观测的关键出站字段、错误和用量结果一致。另在同一进程和三种 WS 连接中验证开、关、再开，覆盖当轮决定不变和下一轮生效。仓库根目录运行 `python -B -m unittest discover -s tools -p test_astra_release.py`，9 个发布工具用例通过。文件替换和哈希核验使用临时文件，systemd、进程及本机健康响应使用模拟，尚未在真实 Linux 服务执行发布或回退。
+
+引入热开关前，使用当时的修复前后快照对照 2,152 组模拟请求。1,920 组完全一致，232 组差异集中在 Astra 标准名与已知档位后缀。其他型号、直传日期快照、业务别名、渠道与 Composite 别名对照均无差异。该对照记录出站请求、转发结果和拒绝状态，单独的 WebSocket 回环测试覆盖会话与回放行为。
+
+以下命令在 `backend` 执行通过。测试使用本机回环连接和模拟上游，尚未验证真实供应商或生产部署。
+
+```powershell
+go test -mod=readonly -p 2 -count=1 -tags=unit -timeout 25m ./internal/service ./internal/handler ./internal/pkg/apicompat ./internal/pkg/openai
+go vet -mod=readonly -p 2 -tags=unit ./internal/service ./internal/handler ./internal/pkg/apicompat ./internal/pkg/openai
+go build -mod=readonly -p 2 ./...
+golangci-lint run --timeout 12m --concurrency 2 --max-same-issues=0 --max-issues-per-linter=0 ./internal/service ./internal/handler
+```
+
+工具链使用 Go 1.27.5 和同版 Go 构建的 golangci-lint 2.14.0，静态检查结果为 0 项。

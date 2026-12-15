@@ -2631,6 +2631,11 @@ func (s *OpenAIGatewayService) ReportOpenAIAccountScheduleResult(account *Accoun
 	if account == nil {
 		return false
 	}
+	// A local effort-policy denial is decided after account selection but says
+	// nothing about the account: keep it out of health and error-rate stats.
+	if !success && len(observedErr) > 0 && IsReasoningEffortPolicyDenied(observedErr[0]) {
+		return false
+	}
 	accountID := account.ID
 	healthTripped := false
 	if s != nil && s.rateLimitService != nil {

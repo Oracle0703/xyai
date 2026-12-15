@@ -162,10 +162,7 @@ func bindRequestedReasoningEffort(c *gin.Context, body []byte, model string) {
 		return
 	}
 	effort := service.CanonicalRequestedReasoningEffort(body, model)
-	if effort == nil {
-		return
-	}
-	c.Request = c.Request.WithContext(service.WithRequestedReasoningEffort(c.Request.Context(), *effort))
+	bindOriginalRequestEffort(c, body, model, effort)
 }
 
 func bindRequestedReasoningEffortWithFields(c *gin.Context, body []byte, model, reasoningEffort, reasoningEffortTop, outputConfigEffort string) {
@@ -173,10 +170,26 @@ func bindRequestedReasoningEffortWithFields(c *gin.Context, body []byte, model, 
 		return
 	}
 	effort := service.CanonicalRequestedReasoningEffortWithFields(body, reasoningEffort, reasoningEffortTop, outputConfigEffort, model)
-	if effort == nil {
-		return
+	bindOriginalRequestEffort(c, body, model, effort)
+}
+
+func bindOriginalRequestEffort(c *gin.Context, body []byte, model string, effort *string) {
+	// Both Messages and Chat carry a messages array. Capture the native
+	// preference before a primary group can rewrite it or change the route.
+	protocol := service.APIProtocolResponses
+	switch GetInboundEndpoint(c) {
+	case EndpointMessages:
+		protocol = service.APIProtocolAnthropic
+	case EndpointChatCompletions:
+		protocol = service.APIProtocolChatCompletions
 	}
-	c.Request = c.Request.WithContext(service.WithRequestedReasoningEffort(c.Request.Context(), *effort))
+	ctx := service.WithAstraOriginalEffort(c.Request.Context(), model, body, protocol)
+	if effort != nil {
+		ctx = service.WithRequestedReasoningEffort(ctx, *effort)
+	}
+	if ctx != c.Request.Context() {
+		c.Request = c.Request.WithContext(ctx)
+	}
 }
 
 func stampOpenAIRequestedReasoningEffort(result *service.OpenAIForwardResult, c *gin.Context) {

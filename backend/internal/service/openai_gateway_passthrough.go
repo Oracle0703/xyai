@@ -265,6 +265,12 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 	if policyModel == "" {
 		policyModel = reqModel
 	}
+	if isAstraRequest(account, astraHTTPClientModel(ctx, body)) {
+		if wire := astraWireModel(policyModel); wire != policyModel {
+			body = ReplaceModelInBody(body, wire)
+			policyModel, upstreamPassthroughModel = wire, wire
+		}
+	}
 	if cappedBody, changed, ceilingErr := enforceOpenAIGPT63PersistentCeilingFromContext(ctx, account, policyModel, body); ceilingErr != nil {
 		if IsReasoningEffortPolicyDenied(ceilingErr) {
 			writeOpenAIReasoningEffortPolicyDeniedResponse(c, ceilingErr)
@@ -378,6 +384,11 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 		actualModel := strings.TrimSpace(gjson.GetBytes(body, "model").String())
 		if actualModel == "" {
 			actualModel = reqModel
+		}
+		if compactModelFallbackRetried {
+			if snapshot := astraCompactEffortFromContext(c); snapshot != nil && snapshot.retryTarget != "" {
+				reasoningEffort = snapshot.retryEffort(body, actualModel)
+			}
 		}
 		SetOpsUpstreamModel(c, actualModel)
 		upstreamCtx, releaseUpstreamCtx := detachUpstreamContext(ctx)

@@ -18,15 +18,38 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+func (s *OpenAIGatewayService) initialOpenAIResponsesModel(c *gin.Context, account *Account, requested string) string {
+	compact := isOpenAIResponsesCompactPath(c) && !shouldForwardOpenAIResponsesViaRawChatCompletions(account)
+	model := resolveOpenAIAccountUpstreamModelForRequest(account, requested, compact)
+	if compact {
+		if fallback := s.resolveOpenAICompactFallbackModel(account, requested); fallback != "" {
+			model = fallback
+		}
+	}
+	return model
+}
+
 // Forward forwards request to OpenAI API
 func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, account *Account, body []byte) (*OpenAIForwardResult, error) {
 	beginUpstreamResponseModelObservation(c)
 	beginTokenAnalysisForwardFacts(c, body)
-	body, requestedEffort, err := s.prepareGrokAutoHTTPEffort(ctx, c, account, body, APIProtocolResponses, "")
+	ctx = withAstraHTTPSwitch(ctx, astraHTTPClientModel(ctx, body))
+	// A native compaction retry can cross the Astra boundary on this same account.
+	// Scope the pre-rewrite effort to this attempt, never to a later failover.
+	var compact *astraCompactEffort
+	if client := astraHTTPClientModel(ctx, body); isAstraRequest(account, client) && isExplicitOpenAICompactRequest(c, body) {
+		compact = newAstraCompactEffort(ctx, body, client)
+		c.Set(astraCompactEffortKey, compact)
+		defer c.Set(astraCompactEffortKey, nil)
+	}
+	body, requestedEffort, err := s.prepareOpenAIHTTPEffort(ctx, c, account, body, APIProtocolResponses, "")
 	if err != nil {
 		return nil, err
 	}
 	result, err := s.forwardResponses(ctx, c, account, body)
+	if compact != nil && result != nil && openai.GPT63ModelID(result.UpstreamModel) == astraEffortModel {
+		requestedEffort = optionalTrimmedStringPtr(compact.requested)
+	}
 	if result != nil && requestedEffort != nil {
 		result.RequestedReasoningEffort = requestedEffort
 	}
@@ -40,14 +63,8 @@ func (s *OpenAIGatewayService) forwardResponses(ctx context.Context, c *gin.Cont
 	}
 	if account.IsOpenAI() {
 		requested := gjson.GetBytes(body, "model").String()
-		compact := isOpenAIResponsesCompactPath(c) && !shouldForwardOpenAIResponsesViaRawChatCompletions(account)
-		model := resolveOpenAIAccountUpstreamModelForRequest(account, requested, compact)
-		if compact {
-			if fallback := s.resolveOpenAICompactFallbackModel(account, requested); fallback != "" {
-				model = fallback
-			}
-		}
-		normalized, err := normalizeGPT63ResponsesRequest(body, model)
+		model, validationBody := astraHTTPWire(ctx, account, body, s.initialOpenAIResponsesModel(c, account, requested))
+		normalized, err := normalizeGPT63ResponsesBody(body, validationBody, model)
 		if err != nil {
 			if StopOpenAICompactSSEKeepaliveCommitted(c) || (c.Writer.Written() && strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream")) {
 				MarkResponseCommitted(c)
@@ -477,6 +494,9 @@ func (s *OpenAIGatewayService) forwardResponses(ctx context.Context, c *gin.Cont
 		if compactModel := s.resolveOpenAICompactFallbackModel(account, requestedModel); compactModel != "" {
 			upstreamModel = compactModel
 		}
+	}
+	if isAstraRequest(account, astraHTTPClientModel(ctx, body)) {
+		upstreamModel = astraWireModel(upstreamModel)
 	}
 	instructionsEmpty := requestView.InstructionsEmpty
 	if instructionsEmpty && account.UsesOpenAICodexProtocol() && !compatMessagesBridge && !nativeCNResponses {
@@ -1148,6 +1168,15 @@ func (s *OpenAIGatewayService) forwardResponses(ctx context.Context, c *gin.Cont
 	connectionResetRetryUsed := false
 	rejectedFieldRetryState := openAIResponsesRejectedFieldRetryStateForRequest(c, body)
 	for {
+		if compactModelFallbackRetried {
+			if snapshot := astraCompactEffortFromContext(c); snapshot != nil && snapshot.retryTarget != "" {
+				reasoningEffort = snapshot.retryEffort(body, upstreamModel)
+				reasoningEffortValue = optionalStringValue(reasoningEffort)
+				if reqStream {
+					firstOutputTimeout = s.openAIFirstOutputTimeout(reasoningEffortValue)
+				}
+			}
+		}
 		// Build upstream request
 		upstreamCtx, releaseUpstreamCtx := detachUpstreamContext(ctx)
 		var headerGuard *openAIFirstOutputHeaderGuard
