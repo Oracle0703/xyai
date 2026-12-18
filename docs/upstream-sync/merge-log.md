@@ -2476,3 +2476,5 @@ git log --oneline d515c3045ce8..eb2b8632ded6
 - 工作分支 `feature/hy/10249_merge_sub2api_230`，基线 main `cec8f2290acd93cd11a6f1ed10bedbb46ac9f3c1`，上游 Wei-Shaw/sub2api main `bbdd6de93857a7c3c1a678488f9a963ba4406896`，合并提交待审核后生成。
 - 冲突位于 backend/internal 下的 server/routes/gateway.go、service/openai_gateway_forward.go、service/openai_gateway_request_body.go、service/openai_gateway_usage.go 和 service/openai_reasoning_effort_policy.go。保留路由保护、Astra 与图片计费，采用上游缓存、活动更新解析和视频多轮计费。
 - Go 默认、unit、integration、隔离仓储、前端测试和前后端构建通过。跳过项和测试适配见[审核记录](2026-12-17-v0.2.30/review.md)。
+
+- 2026-12-18 补记：v0.2.30 合并提交 `6772aa17ea3e2467b55c4d5ef23a158f6836c912` 已纳入本地 main，双方父提交与上述基线、上游 SHA 一致。

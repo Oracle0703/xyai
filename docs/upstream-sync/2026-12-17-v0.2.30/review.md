@@ -2,7 +2,7 @@
 
 ## 1. 范围
 
-从本地 main 与 github/main 一致的 `cec8f2290acd93cd11a6f1ed10bedbb46ac9f3c1` 新建 `feature/hy/10249_merge_sub2api_230`。共同祖先 `b0d97176144fddc6e860a011bb43e10397650165`。核对 [发版说明](https://github.com/Wei-Shaw/sub2api/releases/tag/v0.2.30)，抓取时 upstream/main、v0.2.30 和 MERGE_HEAD 均为 `bbdd6de93857a7c3c1a678488f9a963ba4406896`。使用 `--no-ff --no-commit`，等待审核。
+从本地 main 与 github/main 一致的 `cec8f2290acd93cd11a6f1ed10bedbb46ac9f3c1` 新建 `feature/hy/10249_merge_sub2api_230`。共同祖先 `b0d97176144fddc6e860a011bb43e10397650165`。核对 [发版说明](https://github.com/Wei-Shaw/sub2api/releases/tag/v0.2.30)，抓取时 upstream/main、v0.2.30 和 MERGE_HEAD 均为 `bbdd6de93857a7c3c1a678488f9a963ba4406896`。使用 `--no-ff --no-commit`，2026-12-18 以合并提交 `6772aa17ea3e2467b55c4d5ef23a158f6836c912` 纳入本地 main。
 
 ## 2. 冲突与处理
 
