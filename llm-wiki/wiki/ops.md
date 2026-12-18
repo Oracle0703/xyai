@@ -602,13 +602,25 @@ Windows 没有 make 时, 直接运行 Makefile 内对应原始命令。
 - 脚本在 `tools/multi-site-sync/`，两站都装在 root 所有的 `/opt/xyai-multi-site-sync/`（仓库安装副本，不在服务器上直接改）。不要装进 `/opt/sub2api`：118 那里是必须保持干净的发布工作树，且应用目录归应用用户所有，强制命令脚本放进去应用用户就能替换。只依赖 Python 3.8 标准库、`psql`、`ssh`；用法、配置键与退出码写在各文件头。
 - 118 侧：运行用户 `xyai-sync`（无登录 shell，主目录 `/var/lib/xyai-multi-site-sync` 放告警状态、进程锁、`known_hosts`），数据库角色 `multi_site_sync`（`users` 六列只读，外加两张外站表）。`/etc/cron.d/xyai-multi-site-sync`：`sync_users.py` 每 10 分钟（错开到 5 分）并在 01:00 先兜底跑一次，`sync_external_usage.py` 每日 01:00 紧随其后；二者共用 `sync_common.py`。日志 `/var/log/xyai-multi-site-sync/{users,usage}.log`（logrotate 按周）。配置 `multi-site-sync.json`（示例 `config.example.json`，`root:xyai-sync` 0640）；数据库与 SMTP 密码放 `PGPASSFILE`、`smtp_password_file`，不进配置文件。告警发给配置里的 `alert.to`。
 - 外站侧：`remote/export_usage_daily.sh`、`remote/apply_user_sync.sh` 分别是两把 SSH 密钥在 `authorized_keys` 里的强制命令（`restrict,from="<118 私网地址>",command="..."`），同目录 `site.conf`（示例 `remote/site.conf.example`）。两把密钥共用登录用户 `xyai-sync`，其主目录与 `authorized_keys` 归 root。`backend/internal/repository/sql/` 的两份函数 SQL 用应用表属主手工执行，文件改动后重新执行；签名变化先 `DROP FUNCTION` 旧签名。
-- 连不上外站时先看两处：124 的 sshd 有 TCP wrappers，`/etc/hosts.allow` 里要有 118 的私网地址，否则报 `kex_exchange_identification: Connection reset by peer`；118 运行用户的 `known_hosts` 要有 124 全部类型的主机密钥，只有一种时可能报 `Host key verification failed`。
+- 连不上外站时先看两处：124 的 sshd 有 TCP wrappers，`/etc/hosts.allow` 里要有 `sshd:192.168.164.52`，否则报 `kex_exchange_identification: Connection reset by peer`；118 运行用户的 `known_hosts` 要有 124 全部类型的主机密钥，只有一种时可能报 `Host key verification failed`。
+- **124 重启 / Puppet 覆盖 `hosts.allow` 断同自愈（2026-12-09 故障闭环，详见 `docs/features/multi-node-usage-sync-design-cn.md` §9.4）**：124 开机 `xunyou-runpuppet.service` 与每 `*/10` 分钟的 `/etc/cron.d/run-puppet` 会在 Puppet 更新时用公司基线覆盖 `/etc/hosts.allow`、抹掉 118 私网地址。124 现由三件套自动补回：`/opt/xyai-multi-site-sync/ensure_hosts_allow.sh`（幂等补回并记 syslog `xyai-hosts-allow`）+ 开机 `xyai-ensure-hosts-allow.service`（`After=network.target xunyou-runpuppet.service`）+ `/etc/cron.d/xyai-ensure-hosts-allow`（`3-59/10 * * * *` 与 `58 0 * * *`，位于 Puppet 后 3 分钟、118 同步前 2 分钟）。
 - 用量同步：自动窗口从 `min(昨天-2 天, 上次成功日或站点 first_date)` 到昨天，连续失败后自动补齐。手工 `--from`/`--to` 必须带 `--site`；`--from` 晚于水位次日、`--to` 晚于昨天会被拒（退出码 2）。某天请求数比库内少则整轮拒绝并保留旧数据，确属外站有意清理才带 `--allow-shrink`，且必须同时写明 `--site`、`--from`、`--to`（不能落在自动窗口上，否则退出码 2）。`--dry-run` 不写库。
 - 人员同步：118 只送快照。演练/落库（`USER_SYNC_MODE`，缺省 `dry-run`）、管理员白名单、一次性 force（在外站 `touch` 标志文件，一小时内有效、用一次即删）都只在外站 `site.conf` 与本机操作，118 侧没有对应参数。force 标志进入数据库调用就算用掉：那一轮被函数拒绝或数据库失败时，告警里会写 `force flag ... was used up`，修好原因后要重新 `touch`。批量停用阈值是启用非白名单账号数的 10%（向下取整，至少 1）。被拒原因见 security-and-reliability“多站点用量与人员同步边界”。
 - 观测：`SELECT id, site_id, window_start, window_end, status, unmatched_emails, error_message, started_at FROM external_usage_sync_runs ORDER BY id DESC LIMIT 10;` 最近一次失败或水位未到昨天（01:30 后）时，报表页外站水位显示告警徽标。告警邮件按告警键退避（缺省 1 小时）。
 - 停用：注释 118 的 cron 并清空 `external_usage_user_daily_rollups` 与 `external_usage_sync_runs`，报表立即回到单站口径，无需重启。
 - 验证：`python -m unittest discover -s tools/multi-site-sync -p "test_*.py" -v`（强制命令脚本的用例在没有 `flock` 的 Git Bash 下跳过）；Go 集成 `go test -tags=integration -p 1 -count=1 ./internal/repository -run 'TestOrganizationUsageExternalIntegration|TestExternalUsageSyncSQL' -v`，以两个受限角色实测最小权限。服务端 `lc_messages` 非英文时权限错误文本是本地化的，判定一律用 SQLSTATE。
 - 本机端到端实跑方法（2026-12-04 做过一次）：嵌入式 PG 起两个库分别充当 118 与外站，用真实 `psql` 安装角色与两份函数，`ssh.command` 指向一个把远端命令放进 `SSH_ORIGINAL_COMMAND` 后本地执行强制命令脚本的替身。Windows 上要把强制命令脚本里的进程替换改成临时文件（原生 `psql.exe` 打不开 `/dev/fd`），并在替身里去掉 Python 文本管道加上的回车。
+
+## 124 多出口 SOCKS5 地址池（124 本机 + 118 跨站私网）
+
+完整拓扑、与 124 重启守护的联动说明统一见 `docs/features/multi-node-usage-sync-design-cn.md` §9.4：
+
+- 底层网络（2026-12-16 运维就绪）：124 虚拟网桥 `socks5`（`/etc/netplan/51-socks5.yaml`）绑定 `11.69.180.1/22`～`11.69.183.254/22` 共 1022 个源 IP，由 FRRouting（`/etc/frr/frr.conf`）注入 OSPF Area 0 经 `looped-network`（对端 `10.16.118.1`）出站，映射美国 PDX 公网 `38.45.137.<N>` / `38.45.139.<N>`（尾号固定、两 C 段双出口 ECMP）。公网池小于 1022 个，选源 IP 必须实测去重并排除 124 默认 `.84` 与 118 默认 `.119`。
+- 服务与双站分池（零代码改动）：124 独立 systemd 服务 `xyai-socks-pool-filter.service` + `xyai-socks-pool.service`（低权限用户 `xyai_socks`，程序 `/opt/xyai-socks-pool/sing-box`，配置 `/etc/xyai-socks-pool/config.json`，清单 `/etc/xyai-socks-pool/pool-manifest.json`）：
+  - **124 本机专属池（30 个去重出口）**：`127.0.0.1:30001`～`30030`（独立账密，导入备份 `/etc/xyai-socks-pool/sub2api-proxies-import.json`）；
+  - **118 跨站专属池（40 个去重出口，与 124 池公网尾号零重叠）**：`192.168.164.237:30101`～`30140`（独立账密，导入备份在 124 `/etc/xyai-socks-pool/sub2api-118-proxies-import.json`）。两站后台 `/admin/proxies` 统一以 `socks5h`、`fallback_mode=none` 导入，防止跨站独立库撞同一公网出口并保证 HTTP 与 `openai_ws_client.go` WebSocket 均走代理端 DNS。
+- 安全边界：`xyai-socks-pool-filter.service` 加载 `/etc/xyai-socks-pool/outbound.nft`（独立表 `inet xyai_socks_pool`）。入站 `inbound_guard` 对 `30101-30140` **仅放行 `eth0` 源 IP `192.168.164.52`（118 私网）**，公网 EIP 1:1 NAT 及其余来源一律 `drop`；`30001-30030` 非 `lo` 一律 `drop`。出站按 `skuid "xyai_socks"` 仅放行 `eth1` VXLAN 4789、`lo`/`eth0(192.168.164.52)` 入站 `ct direction reply`、`looped-network` 公网 TCP 与 `8.8.8.8`/`1.1.1.1` DNS，拒绝一切回环主动建连、IPv6、`11.69.180.0/22`、RFC1918/元数据与两站公网 IP。
+- 124 重启 / 维护注意：重启 124 期间 118 上绑定 `192.168.164.237:30101-30140` 的账号会短暂中断；重启后一并核查 `grep -qxF 'sshd:192.168.164.52' /etc/hosts.allow`、`systemctl is-active xyai-socks-pool-filter xyai-socks-pool` 与 `nft list table inet xyai_socks_pool`。
 
 ## 组织用量日汇总验证与上线
 

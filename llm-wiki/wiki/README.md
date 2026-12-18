@@ -59,7 +59,7 @@ Responses 工具请求的账号切换、风控队列和用量中显示的响应�
 ## 多站点组织用量跨站汇总（2026-12-04 已上线）
 
 - 118 与 124 是两套独立站点；124 的用量按日（T+1）汇总进 118 的外站日汇总表，只在组织用量报表合并展示，人员由 118 单向同步到 124。唯一设计与上线文档：`docs/features/multi-node-usage-sync-design-cn.md`。
-- 合并 SQL 与水位见 backend“管理端组织用量报表”，表与口径见 data-and-domain，页面与 Excel 水位见 frontend，受限函数与信任边界见 security-and-reliability“多站点用量与人员同步边界”，脚本、定时任务与验证见 ops“多站点用量与人员同步”。
+- 合并 SQL 与水位见 backend“管理端组织用量报表”，表与口径见 data-and-domain，页面与 Excel 水位见 frontend，受限函数与信任边界见 security-and-reliability“多站点用量与人员同步边界”，脚本、定时任务、**124 重启/Puppet 覆盖 `/etc/hosts.allow` 断同自愈**以及 **124 承载的 124/118 双站多出口 SOCKS5 池**统一见 `docs/features/multi-node-usage-sync-design-cn.md` §9.4 与 ops“多站点用量与人员同步”/“124 多出口 SOCKS5 地址池”。
 
 ## 受限账号运维入口
 

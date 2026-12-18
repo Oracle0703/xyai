@@ -418,6 +418,8 @@ flowchart LR
 | **E9** | **两站 OAuth 上游账号必须严格互斥，且若上线前曾向 118 临时补录 `tmp124:` 日志须先清账再回刷** | OAuth 同号双活会互踢 refresh token；不先清临时补录行会导致 `12-02`~补录日数据在 `usage_logs` 与 `external_usage_user_daily_rollups` 重复计算。 |
 | **E10** | **用量导出与人员同步拆分两把受限 SSH 密钥与两个 `EXECUTE`-only 角色，脚本与测试入库 `tools/multi-site-sync/`** | 避免只读通道混入写权限、连续失败超 3 天漏补、合法 0 用量误报，以及脚本脱离仓库版本控制与测试覆盖。 |
 | **E11** | **外站已同步日的请求数只增不减；手工窗口不得在水位之后留缺口；白名单与 `p_force` 只在 124 本机给出** | 已封账日变少说明 124 数据被清理、还原或连错库，照常替换会抹掉 118 已有历史；水位取最大 `window_end`，跳过的日期不会自动补；白名单若由 118 传入，118 失陷即可覆盖 124 站点管理员密码。 |
+| **E12** | **124 的 `/etc/hosts.allow` 会被开机与定时 Puppet 覆盖，必须保留 `xyai-ensure-hosts-allow` 自愈守护** | 2026-12-09 10:42 重启 124 时，`xunyou-runpuppet.service`（及 `*/10` 的 `/etc/cron.d/run-puppet`）用公司基线重写 `/etc/hosts.allow`，抹掉了 `sshd:192.168.164.52`，导致 118 同步报 `kex_exchange_identification: read: Connection reset by peer`；必须由开机服务与错峰 cron 双重自愈（见 §9.4）。 |
+| **E13** | **124 承载的双站多出口 SOCKS5 池必须按端口段 + 公网尾号物理分池，且私网段必须配 `nftables` 入站白名单** | 118 与 124 库独立、代理绑定数互不可见，124 用 `127.0.0.1:30001-30030`、118 用 `192.168.164.237:30101-30140` 且公网尾号严格互斥才能防跨站撞出口 IP；124 `eth0` 同时承接公网 EIP 1:1 NAT，必须由 `nftables` 仅放行 `192.168.164.52` 入站并禁访私网/回环（见 §9.4）。 |
 
 ---
 
@@ -497,6 +499,33 @@ flowchart LR
   3. 校验 124 零用量窗口（库内原本无行）同步返回 `status='success'`；库内已有行而新负载某天请求数变少时整轮被拒并告警，带 `--allow-shrink` 与显式 `--from`/`--to` 才替换；`--from` 在水位之后留缺口时被拒；模拟连续失败后恢复，自动从 `last_synced` 续传补齐；空快照与超阈值批量停用被 `apply_user_sync` 拒绝；
   4. 校验每日 `00:30` 不误报 `stale`、`01:35` 未覆盖昨天时标红 `stale`；对比 118 网页与 Excel 导出合计与 `118 + 124` 实库合计数，误差为 `0`。
 
+### 9.4 124 重启断同问题自愈与双站共享多出口 SOCKS5 池（118 ⇄ 124 跨站网络共管）
+
+118 与 124 之间当前存在两条跨站私网依赖（`192.168.164.52 ↔ 192.168.164.237`）：一条是 **118 → 124 SSH 同步通道（`:32333`）**，另一条是 **118/124 共用 124 `socks5` 网卡的多出口代理池（`xyai-socks-pool`）**。两者与 124 重启及 Puppet 基线的关系集中记录于此：
+
+1. **上次 124 重启导致不能同步的根因与自愈机制（2026-12-09 故障复盘）**
+   - **故障现象与根因**：124 启用了 TCP wrappers（`/etc/hosts.deny` 为 `sshd:ALL`）。2026-12-09 10:42 重启 124 后，公司基线服务 `xunyou-runpuppet.service`（开机执行 `/opt/xunyou/init/bin/run-puppet`，且 `/etc/cron.d/run-puppet` 每 `*/10` 分钟检查更新）用基线模板重写了 `/etc/hosts.allow`，抹掉了手工添加的 `sshd:192.168.164.52`，导致 118 在 `10:45`、`10:55` 同步人员时报 `kex_exchange_identification: read: Connection reset by peer`。
+   - **线上自愈三件套（均位于 124，2026-12-09 11:08 上线）**：
+     - 幂等修复脚本：`/opt/xyai-multi-site-sync/ensure_hosts_allow.sh`（带 `/run/xyai-ensure-hosts-allow.lock` 文件锁，检查 `/etc/hosts.allow` 缺失 `sshd:192.168.164.52` 时自动补回并写 syslog `xyai-hosts-allow: restored sshd:192.168.164.52 in /etc/hosts.allow`）；
+     - 开机自愈服务：`/etc/systemd/system/xyai-ensure-hosts-allow.service`（`After=network.target xunyou-runpuppet.service`，确保开机 Puppet 跑完后立即补回）；
+     - 定时错峰守护：`/etc/cron.d/xyai-ensure-hosts-allow`（`3-59/10 * * * *` 与 `58 0 * * *`，卡在 `*/10` Puppet 之后 3 分钟、118 `5-55/10` 人员同步与 `01:00` 用量同步之前 2 分钟执行；2026-12-16 14:00 运维更新 Puppet 后已于 `14:03:01` 自动触发补回，同步零中断）。
+
+2. **124 多出口 SOCKS5 地址池（124 本机 + 118 跨站复用，2026-12-16 上线，零代码改动）**
+   - **底层网络**：运维在 124 新建虚拟网桥 `socks5`（`/etc/netplan/51-socks5.yaml`），绑定 `11.69.180.1/22`～`11.69.183.254/22` 共 1022 个源 IP，经 FRRouting（`/etc/frr/frr.conf`）注入 OSPF Area 0 走 `looped-network`（`10.16.118.253 → 10.16.118.1`）出站，映射到美国 PDX 公网出口 `38.45.137.<N>` / `38.45.139.<N>`（单源 IP 尾号 `<N>` 固定，在 `.137` 与 `.139` 两 C 段双网关间 ECMP 轮转；公网池小于 1022 个，选源 IP 必须先实测去重并排除 124 默认 `.84` 与 118 默认 `.119`）。
+   - **服务与双站物理分池**：在 124 部署独立 systemd 服务 `xyai-socks-pool-filter.service` + `xyai-socks-pool.service`（低权限用户 `xyai_socks`，程序 `/opt/xyai-socks-pool/sing-box`，配置 `/etc/xyai-socks-pool/config.json`，清单 `/etc/xyai-socks-pool/pool-manifest.json`，开机自启，不与 Puppet 托管项冲突）：
+     - **124 本机专属池（30 个去重出口）**：监听 `127.0.0.1:30001`～`30030`（独立随机账密，124 后台导入备份 `/etc/xyai-socks-pool/sub2api-proxies-import.json`）；
+     - **118 跨站专属池（40 个去重出口，与 124 池公网尾号零重叠）**：监听 `192.168.164.237:30101`～`30140`（独立随机账密，118 后台导入备份保存在 124 `/etc/xyai-socks-pool/sub2api-118-proxies-import.json`）。两站后台协议均统一采用 **`socks5h`**（确保 HTTP 网关与 `openai_ws_client.go` WebSocket 拨号器一致走代理端 DNS）、`fallback_mode=none`（故障不静默退回直连）。
+   - **安全边界（`nftables` 独立表 `inet xyai_socks_pool`，`/etc/xyai-socks-pool/outbound.nft`）**：
+     - 入站 `inbound_guard`：`30101-30140` **仅放行 `eth0` 上源 IP 为 `192.168.164.52`（118 私网）** 的连接，经公网 EIP `124.223.222.6` 1:1 NAT 进来的流量及其他内网来源一律 `drop`；`30001-30030` 非 `lo` 一律 `drop`；
+     - 出站 `output_only`（按 `skuid "xyai_socks"` 过滤）：仅放行 `eth1` VXLAN `4789`、`lo` `30001-30030` 与 `eth0` `192.168.164.52` `30101-30140` 的 `ct direction reply` 应答包、`looped-network` 公网 TCP 及 `8.8.8.8`/`1.1.1.1` DNS，联合 `sing-box` `ip_is_private` 拒绝访问一切回环、RFC1918 私网、`11.69.180.0/22`、元数据与两站公网 IP。
+   - **跨站运维注意**：118 绑定 `192.168.164.237:30101-30140` 的账号依赖 124 在线；**维护或重启 124 会短暂中断 118 上绑定了这批代理的账号请求**（未绑代理的账号不受影响）。124 重启后统一执行下方两条联动核查：
+     ```bash
+     # 1) 核查跨站同步白名单自愈与服务状态（在 124 执行）
+     grep -qxF 'sshd:192.168.164.52' /etc/hosts.allow && echo "hosts.allow OK"
+     # 2) 核查双站 SOCKS5 池与防火墙表（在 124 执行）
+     systemctl is-active xyai-socks-pool-filter xyai-socks-pool && nft list table inet xyai_socks_pool
+     ```
+
 ---
 
 ## 10. 状态与待办
@@ -512,6 +541,8 @@ flowchart LR
   - **阶段 4 已上线（2026-12-04）**：124 装好导出函数、`usage_exporter`、密钥 1 与 `export_usage_daily.sh`；118 给 `multi_site_sync` 授权两张外站表，回刷 `2026-12-02`~`2026-12-03` 成功（7 行、4310 次请求、费用 187.0790874200，无未匹配邮箱），按日与 124 `usage_logs` 直接聚合逐项相等；01:00 定时已加上 `sync_external_usage.py`。
   - 上线演练已确认：两个角色直查任何表都被拒且不能执行对方的函数；真实 SSH 强制命令（密钥 1 的非法参数退出码 2；密钥 2 附带的参数被忽略，仍只按 stdin 校验）；Python 3.8.10 实机运行；真实 `flock`（单轮）；SMTP 实际发信。上线前 118 没有 `tmp124:` 补录行，无需清账。
   - 仍未验证：`from=` 的反向用例（124 公网入口先被 TCP wrappers 重置，测不到这一层）、`flock` 并发互斥、§9.3 验收第 2 条（118 停用测试用户后 124 跟随停用、本地手工停用不被恢复——需要专用测试账号）。
+  - **2026-12-09 重启断同修复**：124 重启后 `xunyou-runpuppet.service` 覆盖 `/etc/hosts.allow` 导致 `10:45`/`10:55` 同步失败；同日 `11:08` 在 124 部署 `ensure_hosts_allow.sh` + `xyai-ensure-hosts-allow.service` + `/etc/cron.d/xyai-ensure-hosts-allow` 闭环（2026-12-16 Puppet 变更后已自动自愈验证）。
+  - **2026-12-16 双站多出口 SOCKS5 池上线**：基于 124 `socks5` 网卡（`11.69.180.0/22`）部署 `xyai-socks-pool` 与 `nftables` `inet xyai_socks_pool`，124 本机池 `127.0.0.1:30001-30030`（30/30 通过）与 118 跨站私网池 `192.168.164.237:30101-30140`（40/40 通过，公网尾号零重叠、公网 EIP 入站与内网 SSRF 拦截全部通过）均已就绪。
 - **待办**：
   1. 管理员在 118 `/admin/organization-usage` 页面与 Excel 核对合并后的合计和外站水位（数据库层面已对平），并观察首个 01:00 定时汇总与次日 `stale` 提示；
   2. 拿到 1:A 归属站点清单后清退 124 非归属订阅（当前 231 条活跃订阅未动）；

@@ -59,7 +59,7 @@
 | `large-chat-tool-output-compaction-design-cn.md` | 大 Chat 请求历史 tool 输出压缩 |
 | `shared-compute-pool-design-cn.md` | 共享算力池普通用户保障（建议方案，未上线） |
 | [118 双向链路探针](features/link-probe-118-design-cn.md) | 2026-12-08 核验：118 已停采并关闭 UDP 应答，内网客户端和 124 采集器仍在运行。配置、采样窗口与包版本见 §10。 |
-| `multi-node-usage-sync-design-cn.md` | 多站点独立部署与组织用量跨站汇总（118/124 独立库、推广前订阅与权限清理、双 `SECURITY DEFINER` 受限函数、01:00 定时拉取与 T+1 报表水位展示；2026-12-04 已上线：124 权限治理、人员同步、118 发版与用量汇总回刷；124 非归属订阅待清退） |
+| `multi-node-usage-sync-design-cn.md` | 多站点独立部署与组织用量跨站汇总（118/124 独立库、推广前订阅与权限清理、双 `SECURITY DEFINER` 受限函数、01:00 定时拉取与 T+1 报表水位展示；含 §9.4 124 重启/Puppet 覆盖 `/etc/hosts.allow` 断同自愈守护与 124/118 双站共享多出口 SOCKS5 池；124 非归属订阅待清退） |
 | `technical-debt-board-cn.md` | 技术债看板（含 golangci-lint 基线、未合并分支清理等遗留项） |
 
 ### upstream-sync/
