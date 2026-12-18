@@ -76,7 +76,7 @@ sudo /usr/local/sbin/xyai-astra-release deploy \
 | `handler/composite_platform.go` | 在分组策略前通过 `WithAstraOriginalEffort` 保存用户本轮选择，区分持久推理和降档后的固定档位。 |
 | `service/openai_gateway_astra_effort.go` | `astraModelChoice` 限制等价拼写范围，`normalizeAstraEffort` 判定档位。优先取 Composite 公开模型，再取渠道映射前模型，直接调用时回退请求体。 |
 | `service/openai_gateway_forward.go`、`openai_gateway_chat_completions*.go`、`openai_gateway_messages*.go`、`openai_gateway_responses_chat_fallback.go` | 在协议转换前改写强度，保留原始路由名。`astraHTTPWire` 在映射后处理强度后缀。Messages 续链和身份恢复重试复用已处理的请求，不重复进入公开包装函数。 |
-| `service/openai_reasoning_effort_policy.go`、`openai_gateway_request_body.go` | `lastResponsesEffort` 共用输入扫描，`latestReasoningEffortUpdate` 只接受可识别的更新。固定字段与更新指令共用映射和限档逻辑。`openAIHTTPReasoningPolicy` 区分分组原有行为和主动补值时的上限检查。 |
+| `service/openai_reasoning_effort_policy.go`、`openai_gateway_request_body.go` | 输入扫描用上游的 `latestResponsesInputEffort`，可识别条件来自 `recognizedResponsesEffort`。本地 `latestReasoningEffortUpdate` 只封装这两者，供 Astra 调用。固定字段与更新指令共用映射和限档逻辑。`openAIHTTPReasoningPolicy` 区分分组原有行为和主动补值时的上限检查。 |
 | `service/openai_ws_forwarder_ingress.go`、`openai_ws_v2_passthrough_adapter.go` | 池化、透传及 HTTP 桥逐轮处理。续轮可省略模型并继承会话模型，切换模型后重新判断。 |
 | `service/openai_compact_fallback.go`、`openai_gateway_passthrough.go` | 原生压缩重试换模时，离开 Astra 要恢复分组处理后的原档位，回到 Astra 要重新计算并取回用户原始档位。计费以实际成功的请求为准。 |
 
@@ -88,19 +88,19 @@ sudo /usr/local/sbin/xyai-astra-release deploy \
 - 以回退账号和协议处理 none、OAuth 的 `reasoning.mode` 及 minimal。普通转发将适用的 minimal 改为 none，透传保持其既有做法。OAuth 将 pro 转换成 max 后再次检查上限，不重复执行映射。若移除不兼容的活动更新会暴露旧指令，优先使用合法的原固定档位；不能安全恢复时放弃这次重试。
 - 重算实际强度时，当前有效更新优先于固定字段。后缀候选只来自回退目标，不能借用首发模型的高档后缀。流式首包超时也要随实际档位更新。两次实际目标均为其他型号时不执行 Astra 重算。
 
-`OpenAIForwardResult.RequestedReasoningEffort` 保存原始档位，持久推理分别记录 `disabled` 或 `persistent`，未声明时可为空。`ReasoningEffort` 用于实际出站与计费。OpenAI 用量入库沿用 `coalesceRequestedReasoningEffort`，请求档位为空时用实际值回填。仅凭两列都为 medium 无法区分用户主动选择与网关补值。
+`OpenAIForwardResult.RequestedReasoningEffort` 保存原始档位，持久推理分别记录 `disabled` 或 `persistent`，未声明时可为空。`ReasoningEffort` 用于实际出站与计费。v0.2.30 起上游先取请求体中最后一条可识别的 `configuration_update`，没有才取固定字段。本地规则启用时顶层与活动更新已同步，两者一致。关闭时不做回放同步，HTTP 桥补回的旧更新与本轮顶层不同时，`ReasoningEffort` 记旧更新的值，`RequestedReasoningEffort` 仍记本轮顶层。例如顶层 high、回放 low，两列分别为 high 和 low。OpenAI 用量入库沿用 `coalesceRequestedReasoningEffort`，请求档位为空时用实际值回填。仅凭两列都为 medium 无法区分用户主动选择与网关补值。
 
 ## 合并验收
 
 这是本地转发规则。上游仍可维护模型原生支持的档位和目录元数据。合并时按 [上游同步手册](../upstream-sync/playbook.md#验证清单) 保留上述调用点与行为测试，在 `backend` 目录执行以下命令。
 
 ```powershell
-go test -tags=unit -count=1 -v ./internal/service ./internal/handler -run '^(TestAstra|TestForwardPreservesMaxInPayloadAndUsage|TestGPT63)'
+go test -tags=unit -count=1 -v ./internal/service ./internal/handler -run '^(TestAstra|TestForwardPreservesMaxInPayloadAndUsage|TestGPT63|TestOpenAIResponsesUsageReportsConfigurationUpdateEffort|TestForwardResponses_ChatFallbackRecordsSerializedReasoningEffort|TestResponsesCacheableCodexDefaults)'
 ```
 
 | 必须实际运行的测试 | 核对内容 |
 | --- | --- |
-| `TestAstraSwitch*`、`TestAstraWSSwitchBetweenTurns`、`TestAstraWSRetryKeepsTurnDecision` | 运行中启停、同请求/同轮决定不变、已有 WS 下轮生效，以及关闭后恢复原校验、模型名和用量。 |
+| `TestAstraSwitch*`、`TestAstraWSSwitchBetweenTurns`、`TestAstraWSRetryKeepsTurnDecision` | 运行中启停、同请求/同轮决定不变、已有 WS 下轮生效，以及关闭后恢复原校验、模型名和用量。关闭后 HTTP 桥回放的实际用量取回放更新的档位。 |
 | `TestAstraHTTPForwardedReasoningEffort` | 真实转发函数与模拟上游，核对原生、透传、协议转换、流式、全局默认、更新指令和用量。 |
 | `TestAstraOriginalSelectionAndScope`、`TestAstraHTTPGroupDefaultsAndReplay` | 渠道和 Composite 别名、缺省档位、low 上限下的 none / minimal、分组不兼容和空值防护。 |
 | `TestAstraPolicyDenialIsNotAnAccountFailure` | 三类本地策略拒绝不改变账号错误率，真实上游失败仍计入。 |
@@ -109,12 +109,13 @@ go test -tags=unit -count=1 -v ./internal/service ./internal/handler -run '^(Tes
 | `TestAstraWSModelEffortAndInheritance` | 不同模型名、强度后缀、显式覆盖和会话继承。 |
 | `TestAstraCompactFallbackEffort`、`TestAstraCompactRetryGuardrails`、`TestAstraLegacyCompactNeverRetriesSameModelWithSuffix` | 真实流式压缩请求形状、普通与透传的清洗差异、动态更新、组上限及同名去重。 |
 | `TestForwardPreservesMaxInPayloadAndUsage`、`TestGPT63*` | 保留流式和非流式的原始 max / 实际 medium 断言，同时保留旧型号、别名和模型原生能力的对照。 |
+| `TestOpenAIResponsesUsageReportsConfigurationUpdateEffort`（handler）、`TestForwardResponses_ChatFallbackRecordsSerializedReasoningEffort`、`TestResponsesCacheableCodexDefaults` | 上游用例，v0.2.30 合并时加入本地预期。前两个按开关两态运行：关闭时保持上游原断言，开启时核对取最后可识别更新、保留 low、其余转 medium 的出站与用量。第三个核对 Astra 的活动更新被限到 medium 且缓存前缀位置不变。后续合并不能改回只测上游预期。 |
 
 ## 验证状态
 
-2026-12-14 在 `feature/hy/10248_astra_reasoning_effort` 本地验证。上方合并验收命令通过 44 个顶层测试，无跳过（2026-12-15 补充 low 上限与账号统计用例后复跑）。包括 31 个 HTTP 转发场景、19 个流式压缩重试场景、三条 WebSocket 路径各 24 轮对话，以及 Messages 跨组选择、精确拒绝、内部重试与用量记录。
+2026-12-14 在 `feature/hy/10248_astra_reasoning_effort` 本地验证。上方合并验收命令通过 44 个顶层测试，无跳过（2026-12-15 补充 low 上限与账号统计用例后复跑）。包括 31 个 HTTP 转发场景、19 个流式压缩重试场景、三条 WebSocket 路径各 24 轮对话，以及 Messages 跨组选择、精确拒绝、内部重试与用量记录。2026-12-17 在 v0.2.30 合并分支 `feature/hy/10249_merge_sub2api_230` 复跑扩充后的命令，47 个顶层测试通过，无跳过。
 
-热关闭后与 `main@24b8b9f34` 对照 7,764 个 HTTP 场景和 10 个跨组 Messages 场景，观测的关键出站字段、错误和用量结果一致。另在同一进程和三种 WS 连接中验证开、关、再开，覆盖当轮决定不变和下一轮生效。仓库根目录运行 `python -B -m unittest discover -s tools -p test_astra_release.py`，9 个发布工具用例通过。文件替换和哈希核验使用临时文件，systemd、进程及本机健康响应使用模拟，尚未在真实 Linux 服务执行发布或回退。
+热关闭后与 `main@24b8b9f34` 对照 7,764 个 HTTP 场景和 10 个跨组 Messages 场景，观测的关键出站字段、错误和用量结果一致。该对照基于 0.2.29，未在 0.2.30 上重跑。0.2.30 起关闭状态对应上游的新用量口径，带 `configuration_update` 的请求其实际档位不再与该基线一致。另在同一进程和三种 WS 连接中验证开、关、再开，覆盖当轮决定不变和下一轮生效。仓库根目录运行 `python -B -m unittest discover -s tools -p test_astra_release.py`，9 个发布工具用例通过。文件替换和哈希核验使用临时文件，systemd、进程及本机健康响应使用模拟，尚未在真实 Linux 服务执行发布或回退。
 
 引入热开关前，使用当时的修复前后快照对照 2,152 组模拟请求。1,920 组完全一致，232 组差异集中在 Astra 标准名与已知档位后缀。其他型号、直传日期快照、业务别名、渠道与 Composite 别名对照均无差异。该对照记录出站请求、转发结果和拒绝状态，单独的 WebSocket 回环测试覆盖会话与回放行为。
 

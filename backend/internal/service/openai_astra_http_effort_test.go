@@ -362,7 +362,8 @@ func TestAstraCompactRetryGuardrails(t *testing.T) {
 	snapshot.fixed = "low"
 	out, err = snapshot.forRetry(account, stale, astraEffortModel, "gpt-6.2-astra")
 	require.NoError(t, err)
-	require.Equal(t, "low", latestResponsesInputEffort(out))
+	_, latestEffort := latestResponsesInputEffort(out, nil)
+	require.Equal(t, "low", latestEffort)
 	require.Equal(t, "max", gjson.GetBytes(out, "input.0.reasoning.effort").Str)
 
 	snapshot.retryTarget = "gpt-5.6-high"

@@ -89,7 +89,7 @@
 | 工作树 | `git status --short --branch` |
 | 文档收口 | 检查工作区、暂存区和新增文件：每轮同步目录仅一份 `review.md`，无新建或恢复的 reviews/delivery/superpowers、重复功能文档或逐轮任务报告；对照 `docs/README.md` 迁移表归并有效增量，不能只凭 `.gitignore` 或文件总数判断 |
 | 后端重点测试 | `cd backend && go test -count=1 ./cmd/server ./internal/pkg/apicompat ./internal/service ./internal/handler ./internal/handler/admin` |
-| Astra 强度回归 | 在 `backend` 执行 `go test -tags=unit -count=1 -v ./internal/service ./internal/handler -run '^(TestAstra\|TestForwardPreservesMaxInPayloadAndUsage\|TestGPT63)'`。对照[专项用例清单](../features/openai-astra-reasoning-effort-design-cn.md#合并验收)逐项确认实际运行。核对 Messages 切组、模型后缀、低上限、WS 回放和压缩重试的实际发包，其他模型、业务别名与直传日期仍能使用原档位。用例消失或未匹配时不能记作通过。 |
+| Astra 强度回归 | 在 `backend` 执行 `go test -tags=unit -count=1 -v ./internal/service ./internal/handler -run '^(TestAstra\|TestForwardPreservesMaxInPayloadAndUsage\|TestGPT63\|TestOpenAIResponsesUsageReportsConfigurationUpdateEffort\|TestForwardResponses_ChatFallbackRecordsSerializedReasoningEffort\|TestResponsesCacheableCodexDefaults)'`。对照[专项用例清单](../features/openai-astra-reasoning-effort-design-cn.md#合并验收)逐项确认实际运行。核对 Messages 切组、模型后缀、低上限、WS 回放和压缩重试的实际发包，其他模型、业务别名与直传日期仍能使用原档位。用例消失或未匹配时不能记作通过。 |
 | Astra 回退 | 同一服务内开 → 关 → 开，已有 WS 下一轮应切换，关闭后不得继续剥离后缀或跳过原分组拒绝。仓库根目录运行 `python -B -m unittest discover -s tools -p test_astra_release.py`，保留[热关闭与回退步骤](../features/openai-astra-reasoning-effort-design-cn.md#线上紧急回退)。 |
 | 前端测试 | `cd frontend && pnpm test:run` |
 | 前端构建 | `cd frontend && pnpm build` |

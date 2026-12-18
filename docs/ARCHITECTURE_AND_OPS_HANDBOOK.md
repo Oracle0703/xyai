@@ -443,6 +443,7 @@ sequenceDiagram
 | `gateway.grok_response_header_timeout` | 0–1800 |
 | `gateway.openai_first_output_timeout_seconds` | 0 或 30–600；`openai_high_effort_first_output_timeout_seconds` 0 或 30–1800 |
 | `gateway.stream_data_interval_timeout` | 0 或 30–300 |
+| `gateway.non_stream_client_disconnect_timeout` | 0 或 30–3600 |
 | `gateway.stream_keepalive_interval` | 0 或 5–30 |
 | `gateway.image_stream_data_interval_timeout` | 0 或 60–1800；`image_stream_keepalive_interval` 0 或 5–60；`image_nonstream_keepalive_interval` 0 或 5–60 |
 | `gateway.max_line_size` | 0 或 ≥1MiB |
@@ -538,7 +539,7 @@ OpenAI 族（`handler/openai_gateway_handler.go#Responses`、`handler/openai_cha
 - 上游 HTTP 客户端按 `gateway.connection_pool_isolation`（默认 `account_proxy`：每账号×代理一套连接池）隔离；`response_header_timeout` 默认 600 秒等首包（OpenAI 可单独 `openai_response_header_timeout`，Grok 默认 120）。
 - 流式回写：`stream_data_interval_timeout`（默认 180 秒无数据即断）与 `stream_keepalive_interval`（默认 10 秒给客户端心跳）；图片流分别 900 / 10。
 - 上游错误：service 若已把完整错误写给客户端，调用 `MarkResponseCommitted`，handler 不再追加通用错误帧；流中途错误仍补协议级终止帧。
-- 客户端断开：Chat raw 路径会继续排空上游以拿到 usage 计费；生图路径用 `detachUpstreamContext` 不取消已发出的出图。
+- 客户端断开：Chat raw 路径会继续排空上游以拿到 usage 计费；生图路径用 `detachUpstreamContext` 不取消已发出的出图。`GatewayHandler` 的非流式请求默认续跑到 `non_stream_client_disconnect_timeout`（1800 秒）并计费，期间不释放并发名额；`OpenAIGatewayHandler` 入口和流式请求不走这条逻辑。最终没有计费的记 `gateway.nonstream_client_disconnected_unbilled`。
 
 ### 6.6 用量记录与扣费（`gateway_usage_billing.go#recordUsageCore`）
 
@@ -1318,6 +1319,7 @@ curl -fsS http://127.0.0.1:<port>/ | head -3           # 应为 <!doctype html>
 | `text_max_body_size` | 32MiB / 1..max_body_size | `/embeddings`、`/alpha/search` | — |
 | `upstream_response_read_max_bytes` `models_list_read_max_bytes` `proxy_probe_response_read_max_bytes` | 内置 / 1MiB | 非流式响应读取上限 | 上游返回超大 JSON 时调 |
 | `stream_data_interval_timeout` | 180 / 0 或 30–300 | 文本流两块数据间隔上限，超则断流 | 上游思考久调到 300；0 关闭有悬挂风险 |
+| `non_stream_client_disconnect_timeout` | 1800 / 0 或 30–3600 | `GatewayHandler` 的 Messages、Chat Completions、Responses 非流式请求在客户端断开后继续等上游并照常计费；等待期间用户和账号并发名额不释放 | 断开的请求占满并发时调小；0 恢复断开即取消 |
 | `stream_keepalive_interval` | 10 / 0 或 5–30 | 给客户端心跳 | 反代空闲超时短时调小 |
 | `image_stream_data_interval_timeout` / `image_stream_keepalive_interval` | 900 / 10；60–1800 / 5–60 | 生图流 | — |
 | `image_nonstream_keepalive_interval` | 0 / 0 或 5–60 | 非流式图片 JSON 心跳；首个心跳后 HTTP 200 已提交，后续错误只能在体内表达 | 调用方能处理再开 |

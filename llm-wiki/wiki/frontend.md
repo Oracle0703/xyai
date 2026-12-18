@@ -1,5 +1,9 @@
 # 前端知识基线
 
+## 视频桥接与组合分组导入
+
+OpenAI 账号创建和编辑弹窗及 `frontend/src/views/admin/ChannelsView.vue` 支持 video_read 覆盖。继承与显式关闭需区分。组合分组 Key 在 `frontend/src/views/user/KeysView.vue` 导入 CC Switch 时可选 Claude Code、Codex HTTP 或 Gemini CLI，生成逻辑见 `frontend/src/utils/ccswitchImport.ts`。
+
 ## OpenAI 账号与模型选项
 
 - 创建和编辑表单使用 `account/openaiServiceTierBilling.ts` 校验自定义地址。更换地址后须重新选择。批量编辑只在选中项均为 OpenAI API Key 且勾选修改时提交该字段，生效地址由服务端逐个验证。独立保存本地时区设置，影子账号沿用母账号时区。

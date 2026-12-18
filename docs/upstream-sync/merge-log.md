@@ -2470,3 +2470,9 @@ git log --oneline d515c3045ce8..eb2b8632ded6
 | 上游同步 | `feature/hy/10247_merge_sub2api_229` 合并提交 `dfca5c0b3127788e4cb27fc4e9f6b172d1eec686`，第二父为 `Wei-Shaw/sub2api main@b0d97176144fddc6e860a011bb43e10397650165` |
 | 主线合回 | `21a33d86c730d48c706d70042a3fdec1b8f12e99`，第一父为 `bff53496f9b23f4b16e67f40d154f5abd2e8d901`，第二父为上述同步分支合并提交。合回无冲突，文件树与审核通过版本一致 |
 | 处理与验证 | 上游同步的五个文本冲突和默认推理等级适配见上一条。保留本地功能和上游按模型处理 `max` 的规则，不应用混合输入补丁。Responses 入口 72 项与上游一致。Go、前端、隔离数据库和平台限制见[本轮审核](2026-12-14-v0.2.29/review.md) |
+
+## 2026-12-17 v0.2.30（待审核）
+
+- 工作分支 `feature/hy/10249_merge_sub2api_230`，基线 main `cec8f2290acd93cd11a6f1ed10bedbb46ac9f3c1`，上游 Wei-Shaw/sub2api main `bbdd6de93857a7c3c1a678488f9a963ba4406896`，合并提交待审核后生成。
+- 冲突位于 backend/internal 下的 server/routes/gateway.go、service/openai_gateway_forward.go、service/openai_gateway_request_body.go、service/openai_gateway_usage.go 和 service/openai_reasoning_effort_policy.go。保留路由保护、Astra 与图片计费，采用上游缓存、活动更新解析和视频多轮计费。
+- Go 默认、unit、integration、隔离仓储、前端测试和前后端构建通过。跳过项和测试适配见[审核记录](2026-12-17-v0.2.30/review.md)。

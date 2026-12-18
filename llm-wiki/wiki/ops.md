@@ -1,5 +1,13 @@
 # 运维, 配置与验证基线
 
+## 视频暂存部署
+
+`gateway.codex_video_read_bridge_enabled` 默认关闭，见 `deploy/config.example.yaml`。账号显式值优先，其次渠道，最后取全局。多副本启用前，应按 Authorization 让上传、Responses 和删除命中同一实例。文件仅存进程内存，重启即失效，Redis 不共享文件。排查先核对开关、实例和 15 分钟有效期。
+
+## 非流式请求断开后续跑
+
+`gateway.non_stream_client_disconnect_timeout` 默认 `1800` 秒，取值 0 或 30–3600，见 `deploy/config.example.yaml`。`GatewayHandler` 的 Messages、Chat Completions、Responses 非流式请求在客户端断开后继续等上游，拿到响应照常计费。等待期间用户和账号的并发名额不释放，最长占用到该上限。设为 0 恢复断开即取消。流式请求和 `OpenAIGatewayHandler` 入口不走这条逻辑，等待响应头仍受 `gateway.response_header_timeout` 约束。断开后最终没有计费的请求记 `gateway.nonstream_client_disconnected_unbilled`，带原因、上游状态码和等待时长。实现见 `backend/internal/handler/gateway_nonstream_drain.go` 与 `backend/internal/service/nonstream_client_disconnect.go`。
+
 ## 压缩、分组隔离与 WebSocket 桥接
 
 | 入口 | 生效条件与默认行为 |

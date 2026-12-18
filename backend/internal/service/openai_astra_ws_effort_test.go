@@ -173,7 +173,12 @@ func runAstraWSSession(t *testing.T, turns []astraWSTurn, configure func(*testin
 				case result := <-results:
 					require.NotNil(t, result)
 					require.Equal(t, turn.requested, optionalStringValue(result.RequestedReasoningEffort), "turn %d", i)
-					require.Equal(t, turn.sent, optionalStringValue(result.ReasoningEffort), "turn %d", i)
+					wantUsage := turn.sent
+					if mode == OpenAIWSIngressModeHTTPBridge {
+						// Usage follows the active replayed update, even when the top-level effort differs.
+						wantUsage = firstNonEmpty(replayEfforts[i], turn.sent)
+					}
+					require.Equal(t, wantUsage, optionalStringValue(result.ReasoningEffort), "turn %d", i)
 				case err := <-serverErr:
 					t.Fatalf("turn %d proxy closed: %v", i, err)
 				case <-time.After(3 * time.Second):
@@ -183,7 +188,8 @@ func runAstraWSSession(t *testing.T, turns []astraWSTurn, configure func(*testin
 					require.Len(t, bridge.bodies, i+1)
 					sent = bridge.bodies[i]
 					if gjson.Get(turn.body, "previous_response_id").Exists() {
-						require.Equal(t, firstNonEmpty(replayEfforts[i], turn.sent), latestResponsesInputEffort(sent), "replayed update on turn %d", i)
+						_, latestEffort := latestResponsesInputEffort(sent, nil)
+						require.Equal(t, firstNonEmpty(replayEfforts[i], turn.sent), latestEffort, "replayed update on turn %d", i)
 					}
 				}
 				require.Equal(t, turn.model, gjson.GetBytes(sent, "model").String())

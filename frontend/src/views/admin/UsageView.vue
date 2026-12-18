@@ -171,6 +171,7 @@
   <UsageCleanupDialog
     v-if="canManageUsage"
     :show="cleanupDialogVisible"
+    :model-options="modelNameOptions"
     :filters="filters"
     :start-date="startDate"
     :end-date="endDate"

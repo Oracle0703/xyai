@@ -635,9 +635,7 @@ func applyReasoningEffortPolicy(body []byte, modelOverride, maxEffort string, ma
 // Only the latest recognized update is active. Unknown updates cannot hide a
 // disallowed choice, and superseded entries stay intact for prompt caching.
 func latestReasoningEffortUpdate(body []byte, model string) (int, string) {
-	return lastResponsesEffort(body, func(raw string) bool {
-		return normalizeReasoningEffortMappingSource(raw) != "" || isGPT63PersistentEffort(model, raw)
-	})
+	return latestResponsesInputEffort(body, recognizedResponsesEffort(model))
 }
 
 func evaluateReasoningEffort(original, requestModel string, mappings []ReasoningEffortMapping, canonicalMax string, maxRank int, deny bool) (string, error) {

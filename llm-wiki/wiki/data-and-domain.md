@@ -1,5 +1,9 @@
 # 数据与领域基线
 
+## OpenAI 视频多轮计费
+
+`backend/internal/service/openai_gateway_usage.go` 中 `calculateOpenAIRecordUsageTokenCostForResult` 对 TurnUsages 按轮计算 token 成本并汇总，按轮处理服务等级和分组平价规则。非 token 模式按最大上下文轮次及其等级计算一次。无轮次时沿用单次计算。图片缺价与零成本模式继续走本地判定。
+
 ## OpenAI 中转计费与自动用卡
 
 - `accounts.extra.openai_ignore_default_service_tier_downgrade` 仅在 OpenAI API Key 账号显式开启且生效地址为自定义 HTTP(S) 主机时生效。`api.openai.com`、空地址和无效地址均不生效。`ResolveOpenAIServiceTierBilling` 仍记录响应的 `default`，计费保留最终出站档位。明确的更低档位如 `flex` 仍按降档处理。OAuth 与 Setup Token 沿用原规则。

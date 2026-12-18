@@ -1,5 +1,10 @@
 # 后端知识基线
 
+## Codex 视频读取与缓存前缀
+
+- `backend/internal/server/routes/gateway.go` 同时注册 `POST /v1/files`、`DELETE /v1/files/:file_id` 和无版本别名。直连 OpenAI OAuth 的非流式 Responses 请求带暂存视频时，`OpenAIGatewayService.Forward` 提前进入 `codex_video_read_bridge.go`，逐轮处理工具结果。普通 Responses 的 Astra 预处理位于该分流之后。
+- GPT-6.2/6.3 Codex OAuth 普通转发把 input 中的 system 就地改成 developer。需要合成默认提示时使用可缓存前缀，压缩请求单独判断。分组策略与转发用量均用 `latestResponsesInputEffort` 选择最后一个可识别更新，忽略尾部未知档位，保留历史前缀。WebSocket 上行保留 additional_tools 声明 ID，桥接回 HTTP 再压缩。
+
 ## GPT-6.3 Astra 与推理等级
 
 - 本地规则启停由 `backend/internal/service/openai_astra_switch.go` 的 `astraEffortEnabled` 判断。`withAstraHTTPSwitch` 按 HTTP 请求固定决定，`beginAstraWSTurn` 在每轮读取并复用于本轮重试。关闭时不再执行 Astra 专属的注入、模型后缀、会话继承覆盖、回放同步和压缩重算。通用分组策略、模型校验、Chat 默认值和 Grok 逻辑仍生效。操作见 [ops](ops.md#astra-紧急回退)。
