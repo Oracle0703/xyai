@@ -189,7 +189,7 @@
 
 - 本轮新增三个独立的 `231_*` migration：`231_add_usage_log_native_compaction_v2.sql`、`231_add_usage_log_requested_reasoning_effort.sql` 和 `231_user_restrict_public_groups.sql`。migration runner 按完整文件名排序与记录 checksum；同序号文件不得合并、重命名或修改已应用内容。
 - `usage_logs.native_compaction_v2 BOOLEAN NOT NULL DEFAULT FALSE` 只标记运行时确认的原生 OpenAI remote compaction v2，不替代 `request_type` 或 `stream`。列表、费用/模型聚合、trend 与 dashboard snapshot 都必须传递同一个可选布尔过滤。
-- `usage_logs.requested_reasoning_effort VARCHAR(20)` 可空且无默认值。OpenAI 的 `coalesceRequestedReasoningEffort` 优先保存客户端请求值，未采到时回填实际转发值，历史行可为 NULL。`reasoning_effort` 保存有效转发值并参与计费。例如命中 [Astra 规则](../../docs/features/openai-astra-reasoning-effort-design-cn.md) 时，显式 max 通常记录为 max / medium，未传时通常记录为 medium / medium，缺省遇 low 上限记为 low / low。压缩换模不清空原始值（含 disabled、persistent），成功出站档位优先取本次有效配置更新，不从首发模型后缀推断回退档位。
+- `usage_logs.requested_reasoning_effort VARCHAR(20)` 可空且无默认值。OpenAI 的 `coalesceRequestedReasoningEffort` 优先保存客户端请求值，未采到时回填实际转发值，历史行可为 NULL。`reasoning_effort` 保存有效转发值并参与计费。例如命中 [Astra 规则](../../docs/features/openai-astra-reasoning-effort-design-cn.md) 时，默认档位 medium 下，显式 max 通常记录为 max / medium，未传时通常记录为 medium / medium，缺省遇 low 上限记为 low / low。压缩换模不清空原始值（含 disabled、persistent），成功出站档位优先取本次有效配置更新，不从首发模型后缀推断回退档位。
 - `users.restrict_public_groups BOOLEAN NOT NULL DEFAULT false` 保持存量用户可绑定任意公开分组。为 true 时，现有 `user_allowed_groups` 关系同时表示公开分组白名单和专属分组授权；只有管理侧 DTO 暴露该开关。
 - 长上下文阶梯的数据源是模型价格目录或 `pricing.override_file`。override 在远程目录与 fallback 之上按字段浅合并，`null` 删除字段；条目显式 `long_context_*` 值优先于从 `*_above_<N>k_tokens` 折算的阶梯。
 

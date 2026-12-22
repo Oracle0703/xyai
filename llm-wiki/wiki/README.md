@@ -10,7 +10,7 @@ Unix 热重载及生图结果有效期见 [ops](ops.md)，Gemini Interactions、
 
 ## GPT-6.3 Astra 本地推理强度
 
-用户请求 `gpt-6.3-astra` 或其等价拼写和已知档位后缀，且实际仍发往该型号时，保留明确的 low，其他默认 medium。缺省及 none、minimal 遇 low 上限取 low，minimal 上限不兼容。线上异常可[按实例立即停用或恢复旧程序](../../docs/features/openai-astra-reasoning-effort-design-cn.md#线上紧急回退)。详见 [backend](backend.md#gpt-63-astra-与推理等级)、[功能文档](../../docs/features/openai-astra-reasoning-effort-design-cn.md) 和 [上游合并检查](../../docs/upstream-sync/playbook.md#验证清单)。
+用户请求 `gpt-6.3-astra` 或其等价拼写和已知档位后缀，且实际仍发往该型号时，未指定时使用当前档位，更高的降到该档，更低的保留（none、minimal 最高按 medium）。当前档位先取分组的 Astra 专属映射，再取后台全局设置，默认 medium，见[全局档位与分组档位](../../docs/features/openai-astra-reasoning-effort-design-cn.md#全局档位与分组档位)。分组上限优先，minimal 上限不兼容。映射只约束用户明确写的档位，硬性限制要把分组上限设到想要的档位。默认配置上线也会让没选过档位的 Codex 用户从 low 升到 medium，上线前及调高全局档位前须做[分组检查](../../docs/features/openai-astra-reasoning-effort-design-cn.md#上线与调档前检查)。线上异常可[按实例立即停用或恢复旧程序](../../docs/features/openai-astra-reasoning-effort-design-cn.md#线上紧急回退)。详见 [backend](backend.md#gpt-63-astra-与推理等级)、[功能文档](../../docs/features/openai-astra-reasoning-effort-design-cn.md) 和 [上游合并检查](../../docs/upstream-sync/playbook.md#验证清单)。
 
 ## 上游同步 0.2.29（已随 `21a33d86c` 合入 main）
 

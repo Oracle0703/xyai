@@ -302,6 +302,7 @@ func (h *SettingHandler) GetSettings(c *gin.Context) {
 		EnableOpenAIRequestTimezoneRewrite:                     settings.EnableOpenAIRequestTimezoneRewrite,
 		AntigravityUserAgentVersion:                            settings.AntigravityUserAgentVersion,
 		OpenAICodexUserAgent:                                   settings.OpenAICodexUserAgent,
+		OpenAIAstraReasoningEffort:                             settings.OpenAIAstraReasoningEffort,
 		OpenAICodexClientVersion:                               settings.OpenAICodexClientVersion,
 		OpenAICodexClientVersionSynced:                         settings.OpenAICodexClientVersionSynced,
 		OpenAICodexVersionAutoSyncEnabled:                      settings.OpenAICodexVersionAutoSyncEnabled,

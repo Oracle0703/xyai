@@ -7,7 +7,7 @@
 | 情况 | 在目标主机执行 | 验证 |
 | --- | --- | --- |
 | 服务可用，Astra 请求异常 | `sudo touch /etc/sub2api-astra-effort.disabled` | 无需重启。下一次请求或已有 WS 的下一轮恢复原网关策略 |
-| 确认恢复后重新启用 | `sudo unlink /etc/sub2api-astra-effort.disabled` | 只移除本功能的标记。新请求再次执行 low / medium 规则 |
+| 确认恢复后重新启用 | `sudo unlink /etc/sub2api-astra-effort.disabled` | 只移除本功能的标记。新请求再次执行本地档位规则 |
 | 应用无法启动，或关闭规则仍不正常 | `sudo /usr/local/sbin/xyai-astra-release rollback` | 要求已通过下文工具备份并发布。仅重启 `sub2api.service`，回读运行中二进制哈希与本机健康状态 |
 | 核对发布和备份 | `sudo /usr/local/sbin/xyai-astra-release status` | 对比旧版、候选、磁盘和运行进程的 SHA-256。该命令不切换版本 |
 
@@ -15,7 +15,7 @@
 
 标记只看路径是否存在，不读文件内容。路径只能由运维控制，放在服务进程可访问的本地文件系统。自定义位置可在启动环境指定 `SUB2API_ASTRA_EFFORT_DISABLE_FILE` 的绝对路径，之后在该路径创建或移除文件即可。使用自定义路径时不得再用上表默认路径。相对路径或权限等检查异常会停用本地规则。Windows 本地开发未指定路径时保持启用。首次判断及状态变化会记录 `[Astra] local effort rule enabled=...`，`marker_check_failed=true` 表示标记检查异常。该记录在下一次命中时产生。
 
-**回退验收** 先确认本机 `/health` 返回 HTTP 200 且 `status=ok`，再验证真实转发。选择允许 max 且没有额外映射的专用测试分组，比较同一请求的用户档位和实际出站档位。请求 max 时，开启应为 max / medium，关闭应为 max / max。另测未传档位、已有 WS 续轮及其他模型。仅有健康通过不能证明推理档位正常。
+**回退验收** 先确认本机 `/health` 返回 HTTP 200 且 `status=ok`，再验证真实转发。选择允许 max 且没有额外映射的专用测试分组，比较同一请求的用户档位和实际出站档位。请求 max 时，开启应为 max / 当前全局档位（默认 medium），关闭应为 max / max。另测未传档位、已有 WS 续轮及其他模型。仅有健康通过不能证明推理档位正常。
 
 ## 首次发布与备份
 
@@ -51,22 +51,86 @@ sudo /usr/local/sbin/xyai-astra-release deploy \
 
 客户端直接请求日期快照、`-openai-compact`、其他命名空间、其他模型或映射到 Astra 的业务别名时不生效。用户请求 Astra 但实际转给其他型号时，沿用该型号的规则。HTTP 和 WebSocket 都按本次转发判断。
 
+## 全局档位与分组档位
+
+档位只有一个含义：**未指定时用它，请求更高时降到它，请求更低时不动**。唯一例外是 none、minimal：Astra 没有这两档，最高按 medium 处理，见[档位与优先级](#档位与优先级)。先看分组有没有自己的档位，没有才用全局档位。
+
+| 配置 | 位置 | 说明 |
+| --- | --- | --- |
+| 全局档位 | 系统设置 → 网关 → “GPT-6.3 Astra 思考档位（全局）” | 可选 low、medium、high、xhigh、max，默认 medium。存于 `settings` 表的 `openai_astra_reasoning_effort` |
+| 分组档位 | 该分组的“推理强度映射”，类型精确，模型 `gpt-6.3-astra`，请求值 `max`，转发值为该分组的档位 | 此后该分组不受全局档位影响。删除映射即恢复跟随全局。不增加数据库字段 |
+
+例如全局为 medium，分组 A 配 `max` 转 `xhigh`。全局改为 high 后，其他分组变为 high，分组 A 仍是 xhigh。
+
+- **生效时间。** 全局档位保存后本实例立即生效，共用数据库的其他实例最迟 60 秒。118 与 124 分别设置。已有 WS 连接从下一轮使用新值。分组映射保存后新请求生效，已有 WS 连接需重连。数据库读取失败时沿用上次读到的档位，从未读到时用 medium。
+- **没选过档位的 Codex 用户靠模型目录跟随。** Codex 把目录的 `default_reasoning_level` 当作明确档位发出（`codex-rs/core/src/client.rs` 的 `build_reasoning`），转发时无法与用户主动选择区分。因此网关下发目录时，把 6.3 Astra 的默认档位改成该分组未指定时会补的档位，细节见[模型目录默认档位](#模型目录默认档位)。
+- **`max` 转 `max` 表示不限制。** 等同只对该分组关闭本地规则，未指定档位、模型后缀、持久推理、回放和压缩重试都回到网关原有行为，未指定时不补档位。此时只检查请求中的档位字段，`gpt-6.3-astra-max` 这类后缀不受分组上限和拒绝规则约束。需要未指定时也有固定档位，应改用 `max` 转 `xhigh` 等具体档位。
+- **全局设为 max 与此不同。** 本地规则仍在执行，未指定时会补成 max。
+- 只有模型名就是 `gpt-6.3-astra` 且请求值为 `max` 的映射才算分组档位，类型为前缀或后缀也识别，同时存在时精确优先。对全部模型生效的规则、更宽的前缀（如 `gpt-6.3`）、其他型号、其他请求值、转发值为拒绝或 minimal，都不算。模型名须写标准名 `gpt-6.3-astra`（不区分大小写），`gpt_6.3_astra`、`openai/gpt-6.3-astra` 等等价拼写不识别为分组档位。其他改写类映射对 Astra 仍不生效，拒绝类映射仍生效。
+- 分组的推理强度上限优先于两种档位。未指定及 none、minimal 遇到更低的上限时取上限，超限策略为 `deny` 也不拒绝，因为用户没有请求更高档位。
+- **映射管用户能要什么，上限管最终能发出什么。** 映射只检查用户明确写的档位，不检查网关补的档位，改写类映射对 Astra 本就不生效。例如分组对全部模型（或用 `gpt-6.3` 这类更宽的前缀）把 high、xhigh、max 都转 medium，全局调到 xhigh 后，未指定的请求按 xhigh 转发，明确的 high 也按 high 转发。若这三条映射的模型写的就是 `gpt-6.3-astra`，其中 `max` 转 medium 本身就是分组档位，该分组固定为 medium，不随全局变化。分组配 `high` 转拒绝、全局为 high 时，明确的 high 被拒绝，未指定的请求仍按 high 转发。要硬性限制 Astra，把分组的推理强度上限设到想要的档位，或给该分组配分组档位。上限对组内全部型号生效，Composite 分组里的 Claude 也受约束；分组档位只管 Astra，但紧急开关停用后只剩对明确 max 的改写（见本节最后一条）。调高全局档位前先做[上线与调档前检查](#上线与调档前检查)。
+- 按处理本次请求的分组判断。请求回落到另一个分组时，以新分组的档位为准。
+- 用量与计费使用实际档位，渠道的推理等级倍率、`OpenAIHighEffortFirstOutputTimeoutSeconds` 首包超时也随之变化。上调全局档位会提高所有跟随分组的消耗。
+- 紧急开关停用本地规则时，全局档位不再执行，分组档位的映射退回普通映射：只在请求的模型名按字面命中该映射、且档位写在字段里时，把明确的 `max` 改写成转发值，其他档位和未指定的请求不受它影响。例如分组档位为 low 时，对 `gpt-6.3-astra` 明确的 max 按 low 转发，xhigh 仍按 xhigh 转发。Responses 和 Chat 的等价拼写（`gpt_6.3_astra`、`openai/gpt-6.3-astra`）、`-max` 后缀，以及未带 `model` 的 WS 续轮不命中，max 原样转发；停用期间也要压住这些请求的分组须设上限。用户请求 Astra 但渠道或账号把它转给其他型号时同样按普通映射处理；Composite 路由先改写请求里的模型名，映射按改写后的名字匹配。
+
+### 上线与调档前检查
+
+- **默认配置上线也会改变 Codex 用户的档位。** 没选过档位的 Codex 用户会从 low 升到 medium，原因见[模型目录默认档位](#模型目录默认档位)。先上一个站点，观察一天 Astra 用量再上另一个。
+- **上线前**在 118、124 各执行第一条查询。查到的分组已有模型为 `gpt-6.3-astra`、请求值为 `max`、转发值为 low 至 max 的映射，上线后会被当成分组档位，逐个确认转发值是否就是想要的档位。转发值为 max 的分组上线后不再执行本地规则。
+- **每次调高全局档位前**在该站点执行第二条查询，查到的是有映射的分组。上限不为空且不高于当前全局档位的不受影响，已有分组档位的（第一条查询能查到）不跟随全局，都可跳过。其余分组逐个确认是否靠映射限制 Astra，是则先把上限设到想要的档位，或改配分组档位。
+
+```sql
+-- 上线前：已有的 Astra max 映射，上线后成为分组档位
+SELECT id, name, max_reasoning_effort, reasoning_effort_mappings
+FROM groups
+WHERE deleted_at IS NULL
+  AND EXISTS (
+    SELECT 1
+    FROM jsonb_array_elements(
+      CASE WHEN jsonb_typeof(reasoning_effort_mappings) = 'array'
+           THEN reasoning_effort_mappings ELSE '[]'::jsonb END
+    ) m
+    WHERE lower(trim(m->>'model')) = 'gpt-6.3-astra'
+      AND lower(trim(m->>'from')) = 'max'
+      AND lower(trim(m->>'to')) IN ('low', 'medium', 'high', 'xhigh', 'max')
+  );
+
+-- 调高全局档位前：有映射的分组，重点看上限为空或高于当前全局档位的
+SELECT id, name, platform, max_reasoning_effort, reasoning_effort_mappings
+FROM groups
+WHERE deleted_at IS NULL
+  AND platform IN ('openai', 'composite')
+  AND jsonb_typeof(reasoning_effort_mappings) = 'array'
+  AND reasoning_effort_mappings <> '[]'::jsonb;
+```
+
+## 模型目录默认档位
+
+`astraCodexCatalog.apply` 在五条目录生成路径计算 ETag 之前改写 `default_reasoning_level`：固定账号、实时转发、按账号映射生成、本地兜底、Composite。目录里的其他字段和型号不动，默认值已相同则保留上游原文与 ETag。
+
+- **取值。** 分组档位或全局档位，再按分组上限取低。客户端会把它当明确选择发回，所以先用分组的映射拒绝和超限规则检查，会被拒绝就不改，避免没选过档位的用户收到 403。只靠 `high` 转拒绝的分组在全局为 high 时因此保持目录原值。
+- **不改的情况。** 分组不限制、上限为 minimal、紧急开关停用、目录未提供该档位、名称带档位后缀、日期快照和业务别名。渠道、Composite 路由或任一可用账号把该名称映射到其他型号时也不改，以免把默认档位带给别的型号。
+- **默认配置也会改。** 内置目录的 6.3 Astra 默认是 low，旧规则保留明确的 low，所以没选过档位的 Codex 用户原先实际按 low 转发。全局为默认 medium 时目录默认也会改成 medium，这批用户在目录刷新后升到 medium，用量随之上升。这是本功能的预期效果，没有哪个全局值能让接口未指定（medium）和 Codex 未选（low）同时保持原样。
+- **生效时间。** 客户端重新下载目录后生效。Codex 缓存目录 5 分钟，网关的 ETag 对照表最长保留 10 分钟，在线客户端预计 15 分钟内更新。紧急开关停用后同样要等目录刷新，其间已缓存的默认档位会按明确选择转发，全局或分组设得较高时要留意。超限策略为拒绝的分组调低上限，或分组新增拒绝类映射后，已缓存旧默认档位的客户端在目录刷新前会被拒绝：HTTP 返回 403，WebSocket 以策略违规（1008）关闭。
+- **不会跟随的客户端。** 用户在 `/model` 或配置文件中选过档位，使用本地 `model_catalog_json`，或不从网关下载目录。
+
 ## 档位与优先级
+
+下表的“当前档位”指[全局档位与分组档位](#全局档位与分组档位)得出的分组档位或全局档位，默认 medium。
 
 | 用户本轮选择 | 网关目标档位 |
 | --- | --- |
-| 明确指定 `low` | `low` |
-| 未指定有效档位，或 `none`、`minimal` | 默认 `medium`。分组上限为 `low` 时使用 `low`，即使超限策略为 `deny` 也可转发 |
-| `medium`、`high`、`xhigh`、`max` | 通过原有分组检查后使用 `medium`，仍受更严格上限约束 |
-| 其他未识别档位 | `medium` |
-| Codex 的 `disabled` 或 Responses 的 `reasoning.experimental.persistent` 对象 | 移除持久推理设置，使用 `medium`，保留同级配置 |
+| 明确指定 `low` 至 `max` | 取用户选择与当前档位中较低的一个，先通过原有分组检查，仍受更严格上限约束 |
+| 未指定，或无法识别的档位 | 当前档位，分组上限更低时取上限 |
+| `none`、`minimal` | medium 与当前档位中较低的一个，分组上限更低时取上限。用户要的是少推理，不随档位上调 |
+| Codex 的 `disabled` 或 Responses 的 `reasoning.experimental.persistent` 对象 | 移除持久推理设置，使用当前档位，保留同级配置 |
 
-- Responses 和 WS 优先取本轮最后一条可识别的 `configuration_update`，再看持久推理及显式字段，最后才看模型后缀。Chat 优先用 `reasoning_effort`，Responses 优先用 `reasoning.effort`。例如 `-max` 配显式 low 按 low，`-low` 配显式 high 按 high 检查后转为 medium。动态更新使用规范值，`l-ow` 记 low，`x-high` 记 xhigh，保留 disabled。
+- Responses 和 WS 优先取本轮最后一条可识别的 `configuration_update`，再看持久推理及显式字段，最后才看模型后缀。Chat 优先用 `reasoning_effort`，Responses 优先用 `reasoning.effort`。例如 `-max` 配显式 low 按 low，`-low` 配显式 high 按 high 检查后再按当前档位处理，默认档位下转为 medium。动态更新使用规范值，`l-ow` 记 low，`x-high` 记 xhigh，保留 disabled。
 - Messages 的原生声明优先。先看 `thinking.type=disabled`（对应 none），再看 `output_config.effort`。在首次分组改写前保存用户选择。切换分组后要检查原值和当前声明，映射拒绝优先。即使混入其他协议字段，也不能掩盖拒绝。先检查声明，再检查目标档位，403 应说明真实原因。
 - 规范化上限及超限动作。显式超限仍按组策略降档或拒绝。若上限为 `minimal`，Astra 无可用档位，网关拒绝并说明最低档位为 low，既有前置拒绝仍可先行生效。不能用改写为 medium 绕过拒绝。
 - 本地拒绝发生在选定账号之后，与账号无关。`ReportOpenAIAccountScheduleResult` 遇到策略拒绝直接返回，不计入账号健康与调度错误率。
 - 不改变全局 Chat 默认配置、工具和 Fast 策略。兼容层删除回放项后重新定位当前更新，WS 池化和 HTTP 桥补回历史后只同步实际出站副本。缺少顶层档位时不向历史写入空值。
-- 热开关仅由本机运维控制，不增加后台表单、数据库字段或管理 API。客户端无需修改。
+- 热开关仅由本机运维控制，不增加后台表单、数据库字段或管理 API（档位本身另有后台设置）。客户端无需修改。
 
 ## 代码地图
 
@@ -74,9 +138,11 @@ sudo /usr/local/sbin/xyai-astra-release deploy \
 
 | 位置 | 维护要点 |
 | --- | --- |
-| `service/openai_astra_switch.go` | `astraEffortEnabled` 检查本机文件，`withAstraHTTPSwitch` 固定 HTTP 请求决定。WS 由 `beginAstraWSTurn` 按轮读取。关闭时原始分组策略仍保留。 |
+| `service/openai_astra_switch.go` | `astraEffortEnabled` 检查本机文件，`withAstraHTTPSwitch` 固定 HTTP 请求决定。WS 由 `beginAstraWSTurn` 按轮读取。关闭时原始分组策略仍保留。`astraGroupLevel` 从映射识别分组档位，`astraUnrestricted` 表示该档位为 max。`beginAstraHTTPAttempt` 是三个公开 HTTP 转发函数的统一入口，为本次尝试固定全局档位；不限制的分组只在本次尝试的 context 中改为关闭，不写回调用方，否则切组后会沿用。WS 的放开判断不进入按轮缓存，因为换账号时会重建 hooks。 |
+| `service/setting_openai_astra_effort.go` | 全局档位的校验、60 秒进程内缓存与保存后立即更新。刷新时用 CAS 写回，避免旧读数覆盖刚保存的值。 |
+| `service/openai_astra_codex_catalog.go` | 改写 Codex 目录的默认档位。接入点为 `BuildGroupConfiguredCodexModelsManifest`、`MergeGroupConfiguredCodexModels`（固定账号与实时转发）、`BuildLocalCodexModelsFallbackManifest`、`BuildCodexModelsManifestForGroup`，新增目录出口时也要接入。 |
 | `handler/composite_platform.go` | 在分组策略前通过 `WithAstraOriginalEffort` 保存用户本轮选择，区分持久推理和降档后的固定档位。 |
-| `service/openai_gateway_astra_effort.go` | `astraModelChoice` 限制等价拼写范围，`normalizeAstraEffort` 判定档位。优先取 Composite 公开模型，再取渠道映射前模型，直接调用时回退请求体。 |
+| `service/openai_gateway_astra_effort.go` | `astraModelChoice` 限制等价拼写范围，`normalizeAstraEffort` 按 `astraLevel` 判定档位，HTTP、三种 WS 路径和压缩重试共用。`astraHTTPPolicy` 与 `prepareOpenAIWSTurnEffort` 负责把全局档位带入策略。优先取 Composite 公开模型，再取渠道映射前模型，直接调用时回退请求体。 |
 | `service/openai_gateway_forward.go`、`openai_gateway_chat_completions*.go`、`openai_gateway_messages*.go`、`openai_gateway_responses_chat_fallback.go` | 在协议转换前改写强度，保留原始路由名。`astraHTTPWire` 在映射后处理强度后缀。Messages 续链和身份恢复重试复用已处理的请求，不重复进入公开包装函数。 |
 | `service/openai_reasoning_effort_policy.go`、`openai_gateway_request_body.go` | 输入扫描用上游的 `latestResponsesInputEffort`，可识别条件来自 `recognizedResponsesEffort`。本地 `latestReasoningEffortUpdate` 只封装这两者，供 Astra 调用。固定字段与更新指令共用映射和限档逻辑。`openAIHTTPReasoningPolicy` 区分分组原有行为和主动补值时的上限检查。 |
 | `service/openai_ws_forwarder_ingress.go`、`openai_ws_v2_passthrough_adapter.go` | 池化、透传及 HTTP 桥逐轮处理。续轮可省略模型并继承会话模型，切换模型后重新判断。 |
@@ -103,6 +169,9 @@ go test -tags=unit -count=1 -v ./internal/service ./internal/handler -run '^(Tes
 | 必须实际运行的测试 | 核对内容 |
 | --- | --- |
 | `TestAstraSwitch*`、`TestAstraWSSwitchBetweenTurns`、`TestAstraWSRetryKeepsTurnDecision` | 运行中启停、同请求/同轮决定不变、已有 WS 下轮生效，以及关闭后恢复原校验、模型名和用量。关闭后 HTTP 桥回放的实际用量取回放更新的档位。 |
+| `TestAstraLevel*`、`TestAstraGroupLevelRule` | 五种档位乘十种用户选择的完整对照、默认值与改造前逐项一致、分组档位不随全局变化、上限与拒绝、运行中调整（HTTP 与三种 WS）、设置保存、缓存刷新、读取失败和并发保存。 |
+| `TestAstraCatalog*` | 五条目录路径随全局和分组档位变化、ETag 更新与 304、目录默认值被分组接受且与未指定时出站一致，以及不应改写的映射、别名和紧急开关。 |
+| `TestAstraUnrestricted*`（service、handler） | `max` 转 `max` 时 HTTP 与三种 WS 路径的出站档位和用量、与热关闭结果一致、同实例其他分组仍受限、分组上限优先，以及切组后不沿用。 |
 | `TestAstraHTTPForwardedReasoningEffort` | 真实转发函数与模拟上游，核对原生、透传、协议转换、流式、全局默认、更新指令和用量。 |
 | `TestAstraOriginalSelectionAndScope`、`TestAstraHTTPGroupDefaultsAndReplay` | 渠道和 Composite 别名、缺省档位、low 上限下的 none / minimal、分组不兼容和空值防护。 |
 | `TestAstraPolicyDenialIsNotAnAccountFailure` | 三类本地策略拒绝不改变账号错误率，真实上游失败仍计入。 |
@@ -115,7 +184,7 @@ go test -tags=unit -count=1 -v ./internal/service ./internal/handler -run '^(Tes
 
 ## 验证状态
 
-2026-12-14 在 `feature/hy/10248_astra_reasoning_effort` 本地验证。上方合并验收命令通过 44 个顶层测试，无跳过（2026-12-15 补充 low 上限与账号统计用例后复跑）。包括 31 个 HTTP 转发场景、19 个流式压缩重试场景、三条 WebSocket 路径各 24 轮对话，以及 Messages 跨组选择、精确拒绝、内部重试与用量记录。2026-12-17 在 v0.2.30 合并分支 `feature/hy/10249_merge_sub2api_230` 复跑扩充后的命令，47 个顶层测试通过，无跳过。
+2026-12-14 在 `feature/hy/10248_astra_reasoning_effort` 本地验证。上方合并验收命令通过 44 个顶层测试，无跳过（2026-12-15 补充 low 上限与账号统计用例后复跑）。包括 31 个 HTTP 转发场景、19 个流式压缩重试场景、三条 WebSocket 路径各 24 轮对话，以及 Messages 跨组选择、精确拒绝、内部重试与用量记录。2026-12-17 在 v0.2.30 合并分支 `feature/hy/10249_merge_sub2api_230` 复跑扩充后的命令，47 个顶层测试通过，无跳过。2026-12-22 在 0.2.31 上加入全局档位、分组档位与模型目录默认档位后复跑，61 个顶层测试通过，无跳过，`internal/service`、`internal/handler`、`internal/server` 全量单元测试与设置页测试通过。全局为 medium 且分组没有 Astra 的 `max` 映射时，请求规则与改造前逐项一致。已有该映射的分组上线后改按分组档位处理，见[上线与调档前检查](#上线与调档前检查)。目录默认档位也不在此列：没选过档位的 Codex 用户会从 low 升到 medium，见[模型目录默认档位](#模型目录默认档位)。两条[分组检查 SQL](#上线与调档前检查)同日在本机临时 PostgreSQL 上用样例分组验证，未在 118、124 执行。尚未在线上实例实测，也未用真实 Codex 客户端验证目录刷新时间。
 
 热关闭后与 `main@24b8b9f34` 对照 7,764 个 HTTP 场景和 10 个跨组 Messages 场景，观测的关键出站字段、错误和用量结果一致。该对照基于 0.2.29，未在 0.2.30 上重跑。0.2.30 起关闭状态对应上游的新用量口径，带 `configuration_update` 的请求其实际档位不再与该基线一致。另在同一进程和三种 WS 连接中验证开、关、再开，覆盖当轮决定不变和下一轮生效。仓库根目录运行 `python -B -m unittest discover -s tools -p test_astra_release.py`，9 个发布工具用例通过。文件替换和哈希核验使用临时文件，systemd、进程及本机健康响应使用模拟，尚未在真实 Linux 服务执行发布或回退。
 

@@ -130,6 +130,8 @@ type SettingService struct {
 	antigravityUAVersionSF      singleflight.Group
 	openAICodexUACache          atomic.Value // *cachedOpenAICodexUserAgent
 	openAICodexUASF             singleflight.Group
+	openAIAstraEffortCache      atomic.Pointer[cachedOpenAIAstraEffort]
+	openAIAstraEffortSF         singleflight.Group
 	openAICodexVersionCache     atomic.Value // *cachedOpenAICodexClientVersion
 	openAICodexVersionSF        singleflight.Group
 	claudeCodeVersionCache      atomic.Value // *cachedClaudeCodeClientVersion

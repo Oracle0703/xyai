@@ -12,6 +12,7 @@ OpenAI 账号创建和编辑弹窗及 `frontend/src/views/admin/ChannelsView.vue
 
 - 创建和编辑表单使用 `account/openaiServiceTierBilling.ts` 校验自定义地址。更换地址后须重新选择。批量编辑只在选中项均为 OpenAI API Key 且勾选修改时提交该字段，生效地址由服务端逐个验证。独立保存本地时区设置，影子账号沿用母账号时区。
 - `EditAccountModal.vue` 中 OpenAI OAuth 母账号可分别选中 5 小时、7 天自动用卡窗口。开启时至少选一项，界面百分比保存为比例。非适用账号剔除相关字段。
+- `SettingsView.vue` 网关页的“GPT-6.3 Astra 思考档位（全局）”读写 `openai_astra_reasoning_effort`。单个分组的档位在分组表单的推理强度映射中设置，没有专门控件。
 - `UseKeyModal.vue` 和 `useModelWhitelist.ts` 加入 `gpt-6.3-astra`。OpenCode 配置沿用 `solAstraOptions`，实际可用性仍取决于账号。
 
 ## 账号、代理与用户管理

@@ -60,6 +60,10 @@ func (s *OpenAIGatewayService) BuildLocalCodexModelsFallbackManifest(
 	if CodexModelsManifestIsEmpty(body) {
 		return nil, false, nil
 	}
+	body, _, err = s.astraCodexCatalog(group, catalog).apply(ctx, body)
+	if err != nil {
+		return nil, false, err
+	}
 	manifest := &OpenAIModelsResponse{
 		Body: body,
 		ETag: codexModelsManifestBodyETag(body),

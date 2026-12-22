@@ -73,6 +73,8 @@ type openAIReasoningEffortPolicy struct {
 	maxEffort string
 	overLimit string
 	mappings  []ReasoningEffortMapping
+	// astraDefault is the instance-wide level, filled only for the local Astra rule.
+	astraDefault string
 }
 
 // ReasoningEffortOverLimitError is returned when a group policy is set to deny

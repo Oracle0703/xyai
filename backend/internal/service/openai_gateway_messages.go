@@ -33,7 +33,7 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	promptCacheKey string,
 	defaultMappedModel string,
 ) (*OpenAIForwardResult, error) {
-	ctx = withAstraHTTPSwitch(ctx, astraHTTPClientModel(ctx, body))
+	ctx = s.beginAstraHTTPAttempt(ctx, body)
 	if upstream := s.astraHTTPUpstream(ctx, c, account, body, APIProtocolAnthropic, defaultMappedModel); upstream != "" {
 		return s.forwardAstraMessages(ctx, c, account, body, promptCacheKey, defaultMappedModel, upstream)
 	}

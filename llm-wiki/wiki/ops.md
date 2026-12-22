@@ -345,7 +345,9 @@ cd deploy
 
 ## Astra 紧急回退
 
-适用于已经部署本版本的 Linux 实例，118、124 分别操作。默认路径下，`sudo touch /etc/sub2api-astra-effort.disabled` 停用本地强度限制，`sudo unlink /etc/sub2api-astra-effort.disabled` 重新启用。不需重启，下一次 HTTP 请求或已有 WS 的下一轮生效。标记检查失败时旁路本地规则，状态变化查看 `[Astra] local effort rule`。若配置了 `SUB2API_ASTRA_EFFORT_DISABLE_FILE`，使用该绝对路径。不要把标记放在发布树或共享网络目录。
+适用于已经部署本版本的 Linux 实例，118、124 分别操作。默认路径下，`sudo touch /etc/sub2api-astra-effort.disabled` 停用本地强度限制，`sudo unlink /etc/sub2api-astra-effort.disabled` 重新启用。不需重启，下一次 HTTP 请求或已有 WS 的下一轮生效。标记检查失败时旁路本地规则，状态变化查看 `[Astra] local effort rule`。若配置了 `SUB2API_ASTRA_EFFORT_DISABLE_FILE`，使用该绝对路径。不要把标记放在发布树或共享网络目录。停用后全局档位不再执行，分组档位映射退回普通映射，只对模型名写作 `gpt-6.3-astra` 的请求把明确的 max 改写成转发值（等价拼写和未带 model 的 WS 续轮不改写，要压住须设分组上限），Codex 客户端已缓存的目录默认档位要等目录刷新（约 15 分钟）才恢复。
+
+上线前及每次调高全局档位（系统设置 `openai_astra_reasoning_effort`）前，按[上线与调档前检查](../../docs/features/openai-astra-reasoning-effort-design-cn.md#上线与调档前检查)在该站点执行分组检查 SQL。默认配置上线也会让没选过档位的 Codex 用户从 low 升到 medium，先上一个站点观察 Astra 用量。
 
 本功能首次上线应先创建禁用标记，先验证一个站点。源码部署时将下文构建输出改为 `bin/server.next`，不要直接覆盖 `bin/server`。按[首次发布与备份](../../docs/features/openai-astra-reasoning-effort-design-cn.md#首次发布与备份)安装并使用 `tools/astra_release.py`。新程序不能启动或热关闭无效时，已完成此工具备份的主机可执行 `sudo /usr/local/sbin/xyai-astra-release rollback`。工具仅恢复同机应用二进制，须确认数据库与配置兼容。验证用 `python -B -m unittest discover -s tools -p test_astra_release.py`。
 

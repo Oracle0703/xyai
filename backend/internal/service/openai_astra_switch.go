@@ -62,3 +62,64 @@ func withAstraHTTPSwitch(ctx context.Context, model string) context.Context {
 	}
 	return context.WithValue(ctx, astraHTTPSwitchKey{}, astraEffortEnabled())
 }
+
+type astraDefaultEffortKey struct{}
+
+// Entry point of every public HTTP forwarder. It pins the instance-wide level
+// for this attempt. An unrestricted group takes the same path as the
+// switched-off rule, scoped to this attempt only: the caller's context keeps the
+// pinned switch, so a later group decides for itself.
+func (s *OpenAIGatewayService) beginAstraHTTPAttempt(ctx context.Context, body []byte) context.Context {
+	model := astraHTTPClientModel(ctx, body)
+	if !isAstraEffortModel(model) {
+		return ctx
+	}
+	ctx = withAstraHTTPSwitch(ctx, model)
+	if astraUnrestricted(openAIHTTPReasoningPolicy(ctx, true).mappings) {
+		return context.WithValue(ctx, astraHTTPSwitchKey{}, false)
+	}
+	return context.WithValue(ctx, astraDefaultEffortKey{}, s.astraDefaultEffort(ctx))
+}
+
+func (s *OpenAIGatewayService) astraDefaultEffort(ctx context.Context) string {
+	if s == nil {
+		return DefaultOpenAIAstraReasoningEffort
+	}
+	return s.settingService.GetOpenAIAstraReasoningEffort(ctx)
+}
+
+func astraHTTPPolicy(ctx context.Context) openAIReasoningEffortPolicy {
+	policy := openAIHTTPReasoningPolicy(ctx, true)
+	policy.astraDefault, _ = ctx.Value(astraDefaultEffortKey{}).(string)
+	return policy
+}
+
+// A group sets its own level with a mapping from max that names Astra itself:
+// max -> xhigh pins xhigh, max -> max lifts the rule for the whole group.
+// All-model rules, wider patterns and denials never set a level.
+func astraGroupLevel(mappings []ReasoningEffortMapping) string {
+	named := make([]ReasoningEffortMapping, 0, 1)
+	for _, rule := range mappings {
+		if strings.EqualFold(strings.TrimSpace(rule.Model), astraEffortModel) {
+			named = append(named, rule)
+		}
+	}
+	rule, ok := selectReasoningEffortMapping(named, "max", astraEffortModel)
+	if !ok {
+		return ""
+	}
+	level := NormalizeMaxReasoningEffort(rule.To)
+	if level == "minimal" {
+		return "" // below the model's lowest level
+	}
+	return level
+}
+
+func astraUnrestricted(mappings []ReasoningEffortMapping) bool {
+	return astraGroupLevel(mappings) == "max"
+}
+
+// The group's own level is independent of the instance-wide one.
+func (p openAIReasoningEffortPolicy) astraLevel() string {
+	return firstNonEmpty(astraGroupLevel(p.mappings), p.astraDefault, DefaultOpenAIAstraReasoningEffort)
+}

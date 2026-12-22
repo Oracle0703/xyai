@@ -66,7 +66,32 @@ func TestOpenAIResponsesUsageReportsConfigurationUpdateEffort(t *testing.T) {
 	}
 }
 
-func captureResponsesEffortUsage(t *testing.T, model, body, ceiling string) ([]byte, *service.UsageLog) {
+func TestAstraUnrestrictedGroupResponsesUsage(t *testing.T) {
+	const model = "gpt-6.3-astra"
+	t.Setenv("SUB2API_ASTRA_EFFORT_DISABLE_FILE", filepath.Join(t.TempDir(), "absent"))
+	optOut := service.ReasoningEffortMapping{From: "max", To: "max", MatchType: "exact", Model: model}
+	for _, tc := range []struct {
+		name, requested, ceiling, forwarded string
+		mapping                             service.ReasoningEffortMapping
+	}{
+		{"max", "max", "", "max", optOut},
+		{"high", "high", "", "high", optOut},
+		{"ceiling", "max", "high", "high", optOut},
+		{"all-model rule stays limited", "max", "", "medium", service.ReasoningEffortMapping{From: "max", To: "max"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := fmt.Sprintf(`{"model":%q,"input":"hi","reasoning":{"effort":%q}}`, model, tc.requested)
+			wire, usage := captureResponsesEffortUsage(t, model, body, tc.ceiling, tc.mapping)
+			require.Equal(t, tc.forwarded, gjson.GetBytes(wire, "reasoning.effort").String())
+			require.NotNil(t, usage.RequestedReasoningEffort)
+			require.Equal(t, tc.requested, *usage.RequestedReasoningEffort)
+			require.NotNil(t, usage.ReasoningEffort)
+			require.Equal(t, tc.forwarded, *usage.ReasoningEffort)
+		})
+	}
+}
+
+func captureResponsesEffortUsage(t *testing.T, model, body, ceiling string, mappings ...service.ReasoningEffortMapping) ([]byte, *service.UsageLog) {
 	t.Helper()
 	upstream := newAstraProCapturedUpstream(&http.Response{
 		StatusCode: http.StatusOK,
@@ -91,6 +116,13 @@ func captureResponsesEffortUsage(t *testing.T, model, body, ceiling string) ([]b
 	c, rec := newAstraProFailoverContext(t, body)
 	key := c.MustGet(string(middleware.ContextKeyAPIKey)).(*service.APIKey)
 	key.Group.MaxReasoningEffort = ceiling
+	if len(mappings) != 0 {
+		// Same group pointer the API key middleware binds to the request.
+		key.Group.ReasoningEffortMappings = mappings
+		key.Group.Hydrated, key.Group.Status, key.Group.SubscriptionType = true, service.StatusActive, service.SubscriptionTypeStandard
+		require.True(t, service.IsGroupContextValid(key.Group))
+		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), ctxkey.Group, key.Group))
+	}
 	h.Responses(c)
 
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())

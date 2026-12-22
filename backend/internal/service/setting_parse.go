@@ -245,6 +245,7 @@ func (s *SettingService) InitializeDefaultSettings(ctx context.Context) error {
 		SettingKeyEnableOpenAIRequestTimezoneRewrite:                 "false",
 		SettingKeyAntigravityUserAgentVersion:                        "",
 		SettingKeyOpenAICodexUserAgent:                               "",
+		SettingKeyOpenAIAstraReasoningEffort:                         DefaultOpenAIAstraReasoningEffort,
 		SettingKeyOpenAICodexClientVersion:                           "",
 		SettingKeyOpenAICodexClientVersionSynced:                     "",
 		SettingKeyOpenAICodexVersionAutoSyncEnabled:                  "true",
@@ -891,6 +892,7 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 	result.EnableOpenAIRequestTimezoneRewrite = settings[SettingKeyEnableOpenAIRequestTimezoneRewrite] == "true"
 	result.AntigravityUserAgentVersion = antigravity.NormalizeUserAgentVersion(settings[SettingKeyAntigravityUserAgentVersion])
 	result.OpenAICodexUserAgent = strings.TrimSpace(settings[SettingKeyOpenAICodexUserAgent])
+	result.OpenAIAstraReasoningEffort = openAIAstraReasoningEffortOrDefault(settings[SettingKeyOpenAIAstraReasoningEffort])
 	result.OpenAICodexClientVersion = NormalizeCodexClientVersion(settings[SettingKeyOpenAICodexClientVersion])
 	result.OpenAICodexClientVersionSynced = NormalizeCodexClientVersion(settings[SettingKeyOpenAICodexClientVersionSynced])
 	// 自动同步默认开启：缺失/空值一律视为开启，与 enable_client_dateline_normalization 同一惯例。

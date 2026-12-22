@@ -21,6 +21,8 @@ func TestAstraMessagesGroupSwitch(t *testing.T) {
 		pool                         bool
 	}{
 		{"single_preserve_low", "low", "high", "low", false},
+		{"single_primary_opt_out", "max", "max", "medium", false},
+		{"pool_primary_opt_out", "max", "max", "medium", true},
 		{"single_ignore_mapped_low", "max", "low", "medium", false},
 		{"pool_preserve_low", "low", "high", "low", true},
 		{"pool_ignore_mapped_low", "high", "low", "medium", true},
@@ -39,6 +41,9 @@ func TestAstraMessagesGroupSwitch(t *testing.T) {
 			account.Extra = map[string]any{"openai_responses_supported": false}
 			h, primary, upstream, other := buildClaudeCodeFallbackCompositeHandler(t, true, ownership, []*service.Account{account})
 			primary.ReasoningEffortMappings = []service.ReasoningEffortMapping{{From: tc.original, To: tc.mapped}}
+			if tc.original == tc.mapped {
+				primary.ReasoningEffortMappings[0].MatchType, primary.ReasoningEffortMappings[0].Model = "exact", model
+			}
 			body := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"hi"}],"max_tokens":32,"output_config":{"effort":%q},"reasoning_effort":%q}`, model, tc.original, tc.mapped)
 			c, rec := (&compositePoolMessagesHarness{group: primary}).newRequest(t, EndpointMessages, body)
 			c.Request.Header.Set("User-Agent", "curl/8.0")
