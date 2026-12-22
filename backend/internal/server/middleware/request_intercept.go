@@ -76,12 +76,16 @@ func RequestInterceptWithProviders(cfg config.GatewayRequestInterceptConfig, pro
 			c.Next()
 			return
 		}
-		text := extractRequestInterceptText(body)
-		fullContextText := extractRequestInterceptFullContextText(body)
 		path := ""
 		if c.Request != nil && c.Request.URL != nil {
 			path = c.Request.URL.Path
 		}
+		text := extractRequestInterceptText(body)
+		if isGeminiInteractionsPath(path) {
+			// input 的 step/content 形态与 Responses 不同,按 Interactions 规则取最新一轮用户文本。
+			text = service.NewestGeminiInteractionUserText(gjson.GetBytes(body, "input"))
+		}
+		fullContextText := extractRequestInterceptFullContextText(body)
 		decision, ok := service.MatchRequestInterceptRules(rules, service.RequestInterceptMatchInput{
 			Text:            text,
 			FullContextText: fullContextText,
@@ -118,6 +122,7 @@ func shouldInterceptGatewayRequest(c *gin.Context) bool {
 		strings.HasPrefix(path, "/backend-api/codex/responses/") ||
 		path == "/v1/chat/completions" ||
 		path == "/chat/completions" ||
+		isGeminiInteractionsPath(path) ||
 		isGeminiGenerateContentPath(path)
 }
 
@@ -392,6 +397,13 @@ func writeInterceptResponse(c *gin.Context, body []byte, reply string) {
 			return
 		}
 		writeGeminiIntercept(c, model, reply)
+	case isGeminiInteractionsPath(path):
+		model = strings.TrimPrefix(model, "models/")
+		if stream {
+			writeGeminiInteractionsStreamIntercept(c, model, reply)
+			return
+		}
+		writeGeminiInteractionsIntercept(c, model, reply)
 	case strings.Contains(path, "/responses"):
 		if stream {
 			writeResponsesStreamIntercept(c, model, reply)
@@ -418,6 +430,13 @@ func isRequestInterceptStream(c *gin.Context, body []byte) bool {
 		return true
 	}
 	return strings.Contains(strings.ToLower(c.GetHeader("Accept")), "text/event-stream")
+}
+
+// geminiInteractionsPath 是 Gemini Interactions API 的唯一入口(模型在请求体内,无 antigravity 别名)。
+const geminiInteractionsPath = "/v1beta/interactions"
+
+func isGeminiInteractionsPath(path string) bool {
+	return strings.TrimRight(strings.TrimSpace(path), "/") == geminiInteractionsPath
 }
 
 func isGeminiGenerateContentPath(path string) bool {
@@ -675,6 +694,66 @@ func writeGeminiStreamIntercept(c *gin.Context, model, reply string) {
 			"finishReason": "STOP",
 		}},
 		"modelVersion": model,
+	})
+	c.Writer.Flush()
+}
+
+// geminiInteractionsInterceptBody 构造 Interactions 响应对象,字段对齐官方 steps schema。
+func geminiInteractionsInterceptBody(id, model, status string, at time.Time) gin.H {
+	timestamp := at.UTC().Format(time.RFC3339)
+	return gin.H{
+		"id":      id,
+		"object":  "interaction",
+		"model":   model,
+		"status":  status,
+		"created": timestamp,
+		"updated": timestamp,
+	}
+}
+
+func geminiInteractionsInterceptUsage() gin.H {
+	return gin.H{"total_input_tokens": 0, "total_output_tokens": 0, "total_tokens": 0}
+}
+
+func writeGeminiInteractionsIntercept(c *gin.Context, model, reply string) {
+	now := time.Now()
+	body := geminiInteractionsInterceptBody("interaction_intercept_"+now.Format("20060102150405"), model, "completed", now)
+	body["steps"] = []gin.H{{
+		"type":    "model_output",
+		"content": []gin.H{{"type": "text", "text": reply}},
+	}}
+	body["usage"] = geminiInteractionsInterceptUsage()
+	c.JSON(http.StatusOK, body)
+}
+
+func writeGeminiInteractionsStreamIntercept(c *gin.Context, model, reply string) {
+	now := time.Now()
+	id := "interaction_intercept_" + now.Format("20060102150405")
+	completed := geminiInteractionsInterceptBody(id, model, "completed", now)
+	completed["usage"] = geminiInteractionsInterceptUsage()
+
+	writeRequestInterceptSSEHeaders(c)
+	writeRequestInterceptSSEJSON(c, "interaction.created", gin.H{
+		"event_type":  "interaction.created",
+		"interaction": geminiInteractionsInterceptBody(id, model, "in_progress", now),
+	})
+	writeRequestInterceptSSEJSON(c, "step.start", gin.H{
+		"event_type": "step.start",
+		"index":      0,
+		"step":       gin.H{"type": "model_output"},
+	})
+	writeRequestInterceptSSEJSON(c, "step.delta", gin.H{
+		"event_type": "step.delta",
+		"index":      0,
+		"delta":      gin.H{"type": "text", "text": reply},
+	})
+	writeRequestInterceptSSEJSON(c, "step.stop", gin.H{
+		"event_type": "step.stop",
+		"index":      0,
+	})
+	writeRequestInterceptSSEJSON(c, "interaction.completed", gin.H{
+		"event_type":  "interaction.completed",
+		"interaction": completed,
 	})
 	c.Writer.Flush()
 }

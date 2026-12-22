@@ -1,5 +1,11 @@
 # 安全与可靠性基线
 
+## 上游同步 0.2.31
+
+- 风控日志保留原文是本地定制：`content_moderation_redact.go` 的 `contentModerationRedactSecrets=false` 关闭脱敏，上游规则留在 `applyContentModerationSecretRedaction` 备用。普通审核（命中与否）和 Prompt Risk 的摘要都是 12000 字（`maxModerationInputExcerptRunes`），cyber、Claude Safeguard、OpenAI 与图片安全事件沿用上游 4000 字。日志里可能有用户贴入的密钥，查看权限和数据库备份按敏感数据管理。
+- `POST /v1beta/interactions` 的本地归档、请求拦截和 Prompt Risk 均已接入，见 [backend](backend.md#上游同步-0231)。上游普通内容审核读不到 `type:"user_input"` 的 step 文本，这类请求只有 Prompt Risk 能检查，等上游修复。
+- `openai_safety` 和 `image_safety` 用 error 保存上游拒绝信息，按安全命中展示。`claude_safeguard` 按 cyber_policy 同类处置。Prompt Risk 观察和阻断保留独立动作。核验 `content_moderation*.go` 与 `RiskControlView.vue`。
+
 ## 视频暂存边界
 
 `backend/internal/pkg/openaivideo/files.go` 限制 MP4 单文件 32 MiB、单调用方 64 MiB / 64 个、实例 128 MiB / 1024 个，含在途上传。读取另有 128 MiB 工作内存及 8 路并发限制。抽帧后仍需安全审核。回归覆盖越权访问、到期、删除和额度释放。
@@ -28,7 +34,7 @@
 - 新增网关入口若调用 `checkSecurityAudit`，必须在选号后调用账户闸门（service 内部选号的入口用 `service.WithAccountModerationHook`，如批量生图与 Live）；缺少闸门时被推迟的审核不会执行。当前调用点全部是上游文件，本地无独立入口。
 - `GET /api/v1/admin/risk-control/accounts/search`（排除账户候选搜索）未加入 `admin_permission.go` 白名单，子管理员默认拒绝。
 - 账号耗尽与 failover 后下发的 `Retry-After` 由上游 `service.SetUpstreamRateLimitRetryAfter` 重新生成：仅上游明确 429 且不是 capacity shed 时下发，向上取整为整数秒并以 `gateway.retry_after_max_seconds`（默认 300）封顶；5xx 不下发，原始头不转发（本地 `copyFailoverRetryAfter` 已由它取代）。无可用账号时的 `Retry-After` 来自调度器的最早恢复时间，同样封顶。passthrough 错误信封（`writeOpenAIPassthroughErrorHeaders`）仍用本地 `isSafeRetryAfterAt`。
-- 上游图片安全拒绝由 `IsOpenAIImagesSafetyRefusal` 分类，符合条件时记录为 `image_safety`。提示词摘要与上游错误详情和其他风控日志一样经 `redactContentModerationSecrets`，是否脱敏由 `contentModerationRedactSecrets` 决定（本部署关闭，见 `content_moderation_redact.go`）；上游测试的脱敏断言已按开关分支。后台将图片安全拒绝展示为命中，查询审核错误时排除该动作。本地 Prompt Risk 的观察、阻断仍分桶，观察记录排除于放行统计之外。
+- 上游图片安全拒绝由 `IsOpenAIImagesSafetyRefusal` 分类，符合条件时记录为 `image_safety`。后台将其展示为命中，查询审核错误时排除该动作。本地 Prompt Risk 的观察、阻断仍分桶，观察记录排除于放行统计之外。上游测试的脱敏断言已按 `contentModerationRedactSecrets` 分支。
 - Antigravity 收到 `QUOTA_EXHAUSTED` 429 时立即冷却该账号并切换，不在同号退避重试；全池耗尽时客户端收到 503/502，原 429 响应体透传规则对该场景不再生效（`antigravity_gateway_retry.go`）。
 - Chat→Responses 流因 length 截断时以 `response.incomplete` 收尾，不再发 `response.completed`（`apicompat/chatcompletions_responses_bridge.go`）。
 - sticky 绑定在长请求结束时按原绑定值有条件写回，避免覆盖并发完成的重新绑定。管理员账号弹窗与受限操作员的目录权限分别见 frontend；用户用量按渠道授权展示最终响应模型，渠道映射链仍只在管理面可见。

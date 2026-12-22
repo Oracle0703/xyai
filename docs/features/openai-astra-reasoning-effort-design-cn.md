@@ -36,6 +36,8 @@ sudo /usr/local/sbin/xyai-astra-release deploy \
 
 [发布工具](../../tools/astra_release.py) 先核对当前服务、运行文件、候选哈希及本机健康，将旧程序和清单保存在 root 专属的 `/var/lib/xyai-astra-release/saved/`，校验成功才在同目录原子替换。重启命令失败、运行哈希不符或重启后 60 秒健康检查窗口内未恢复，会尝试自动回退，发布命令以非零退出并报告回退是否确认。60 秒不包含 systemd 命令耗时。断电或进程被强制终止后可用手动回退命令。
 
+**0.2.31 起的进程模型。** 工具核对的是 systemd MainPID 的程序。默认模式下 MainPID 是 Supervisor，请求由它的子进程 Worker 处理。本工具用 `systemctl restart` 替换，两者一起更新，流程不变。若中途用热重载（`SIGUSR2` 或后台重启按钮）换过程序，Supervisor 仍是旧程序，`status`、`deploy` 会因哈希不符拒绝执行，先 `systemctl restart sub2api` 再操作。
+
 该工具只管理这一对版本，不会覆盖不同的备份或回退无关版本。已恢复且健康时再次执行不会再重启。回退不修改 Git、数据库、配置、Nginx 或 Redis。若备份未创建、损坏、服务指向其他程序或回退未确认，停止后续发布，检查 `status`、`journalctl -u sub2api` 和可信发布备份。二进制切换会中断当前连接，优先使用热开关。
 
 ## 适用范围

@@ -69,6 +69,8 @@ func extractPromptRiskInput(protocol string, body []byte, scope string) ContentM
 		collectResp(gjson.GetBytes(body, "input"))
 	case ContentModerationProtocolGemini:
 		collectGem(gjson.GetBytes(body, "contents"))
+		// Interactions API (POST /v1beta/interactions) 复用 gemini 协议标识,但用户输入在 input。
+		collectGeminiInteractionUserInput(gjson.GetBytes(body, "input"), full, &parts, &images)
 	case ContentModerationProtocolOpenAIImages:
 		addModerationText(&parts, gjson.GetBytes(body, "prompt").String())
 		collectContentValue(gjson.GetBytes(body, "images"), &parts, &images)

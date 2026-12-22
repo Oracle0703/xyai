@@ -37,7 +37,10 @@
 | `/v1/responses`、`/responses`、`/backend-api/codex/responses` 及其子路径 | Responses API |
 | `/v1/chat/completions`、`/chat/completions` | Chat Completions |
 | `/v1beta/models/*`、`/antigravity/v1beta/models/*` | Gemini 原生 |
+| `/v1beta/interactions` | Gemini Interactions（0.2.31 起） |
 | `/v1/images/generations`、`/v1/images/edits`、`/images/generations`、`/images/edits` | 图片 |
+
+路由挂了归档中间件不等于生效，新入口必须同时加入这份白名单。
 
 WebSocket（GET `/responses` 建连无 body，后续消息在 WS 数据通道）不在范围内，需另行设计。
 
@@ -100,6 +103,7 @@ WebSocket（GET `/responses` 建连无 body，后续消息在 WS 数据通道）
 | OpenAI Chat / Anthropic Messages 非流式 | `usage` |
 | OpenAI Responses | `usage` 或 `response.usage` |
 | Gemini（JSON 与 SSE、JSON 数组分片） | `usageMetadata` |
+| Gemini Interactions | 非流式 `usage`，SSE 终止事件 `interaction.usage` |
 | Anthropic SSE 死在 `message_delta` 前 | `message_start` 的 `message.usage`（放最后，避免抢占 `message_delta` 顶层累计 usage） |
 
 - SSE：`Write` 时增量按行扫描 `data:`，忽略空行与 `[DONE]`，取最后一次非空 usage；行缓冲上限 256KB。请求结束时 `Usage()` 冲洗残留缓冲，兜底终止事件缺少结尾换行。单行超 256KB 被裁掉行首后，带 `"usage"`/`"usageMetadata"` 标记的碎片走 `extractArchiveUsageFromFragment`（取最后一次出现的键，括号平衡截取对象）。
@@ -192,6 +196,7 @@ pnpm --dir ../frontend run typecheck
 - `backend/internal/server/middleware/request_archive_test.go`：关联写入、`client_request_id`、`response_id`、关闭不写/运行态关闭不读 body、`capture_response=false` 不包装 writer、非流式与 SSE usage 不写正文、无尾换行、Gemini `usageMetadata`、Anthropic `message_start` 兜底、超长 SSE 行、截断前缀后的尾窗提取、目录热切换 `TestRequestArchiveHotSwitchesDirViaRuntimeConfig`、队列满丢弃、跳过非模型请求、截断、外层 writer 还原、身份字段与 API Key user_id 回落、并发 Close 不 panic、`token_analysis` 序列化。
 - `backend/internal/service/request_archive_settings_test.go`：默认值来自配置、持久化只覆盖可热改字段、写库后缓存即时更新、自定义目录持久化、空串恢复默认、自定义请求体上限及越界拒绝、非法目录拒绝、索引器与归档文件列表跟随运行态目录。
 - `backend/internal/config/config_test.go`：`TestLoadDefaultGatewayRequestArchiveConfig`。
+- `backend/internal/server/middleware/gemini_interactions_local_test.go`、`backend/internal/server/routes/gateway_interactions_local_test.go`：Interactions 的 JSON/SSE usage，以及完整路由下同时归档和拦截。
 - `backend/internal/pkg/diskspace/diskspace_test.go`、`backend/internal/server/routes/gateway_test.go`。
 
 ### 12.3 最近结果

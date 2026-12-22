@@ -2478,3 +2478,13 @@ git log --oneline d515c3045ce8..eb2b8632ded6
 - Go 默认、unit、integration、隔离仓储、前端测试和前后端构建通过。跳过项和测试适配见[审核记录](2026-12-17-v0.2.30/review.md)。
 
 - 2026-12-18 补记：v0.2.30 合并提交 `6772aa17ea3e2467b55c4d5ef23a158f6836c912` 已纳入本地 main，双方父提交与上述基线、上游 SHA 一致。
+
+## 2026-12-21 · v0.2.31
+
+- 工作分支 `feature/hy/10250_merge_sub2api_231`，本地 main `792b25eb991aaf0e23ce2505131b44452fc59d30`，上游 Wei-Shaw/sub2api main `eb78a3370021d777dba47b3c5774e8165c49eea3`。合并提交待审核后生成。
+- 冲突文件为 backend/cmd/server/{wire.go,wire_gen.go}、backend/internal/server/routes/gateway.go、backend/internal/service/{content_moderation.go,content_moderation_redact.go,model_protocol_catalog_test.go,openai_gateway_chat_completions_raw.go,openai_gateway_messages.go,openai_quota_service.go,ratelimit_service_ollama_429_test.go,subscription_service.go}、frontend/src/components/layout/AppSidebar.vue、frontend/src/views/admin/RiskControlView.vue。
+- 采用上游生命周期、脱敏、渠道开关和冲突重叠测试，保留本地任务、归档拦截、Prompt Risk、用量解析、只读额度与部门权限。Go 三套、隔离仓储、安全审计、Vitest 与构建通过，Windows lint 7 项及 tidy 差异见[审核记录](2026-12-21-v0.2.31/review.md)。
+
+- 2026-12-22 复核修正（未提交）：上一条中“采用上游脱敏”改为保留本地原文日志与 12000 字摘要，上游规则备用。`/v1beta/interactions` 补齐归档、请求拦截与 Prompt Risk 接入，初次合并时三者实际未生效。`tools/netprobe` 采集器改为识别 Supervisor 的 Worker。service、handler、server 的 Go unit 与默认测试、vet、Linux 构建、探针与发布工具测试通过，上游审核漏读 `user_input` 只登记不修。见[审核记录](2026-12-21-v0.2.31/review.md)。
+
+- 2026-12-22 补记：v0.2.31 合并提交 `0a4540dfe42fbe31e07758ebca914d7d66b28371`，已含上述复核修正，双方父提交与本节基线、上游 SHA 一致。

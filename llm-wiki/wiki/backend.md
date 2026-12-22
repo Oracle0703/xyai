@@ -1,5 +1,12 @@
 # 后端知识基线
 
+## 上游同步 0.2.31
+
+- `backend/internal/server/routes/gateway.go` 的 `POST /v1beta/interactions` 经过分组级归档与路由级拦截，模型从请求体读取。原 models 通配入口仍先验证 action。见 `gemini_interactions_handler.go`、`gemini_interactions_service.go`。
+- 该入口的本地接入点：`request_archive.go` 与 `request_intercept.go` 的路径白名单（中间件挂上路由但不在白名单时不生效）、`gemini_interactions_input_local.go` 的用户文本抽取（Prompt Risk 与拦截共用）、拦截回复的 Interactions JSON/SSE 格式。归属 `gemini` 拦截范围。Token Analysis 能统计用户文本，但数组形态 `input` 的来源仍显示 `unsupported_shape`。
+- OpenAI OAuth 增加 video_read 能力预检，API Key 另走 `codex_video_read_apikey_relay.go`。非流式 SSE 确定性客户端错误返回 400 invalid_request_error，不计账号错误率。Codex OAuth 保留 max_output_tokens。
+- `backend/cmd/server/wire.go` 将并发预设、Token 自动索引、组织汇总、GPT 额度及 IQ 后台任务接入旧 Worker 排空阶段，Prompt Metrics 在请求结束后的清理阶段停止。
+
 ## Codex 视频读取与缓存前缀
 
 - `backend/internal/server/routes/gateway.go` 同时注册 `POST /v1/files`、`DELETE /v1/files/:file_id` 和无版本别名。直连 OpenAI OAuth 的非流式 Responses 请求带暂存视频时，`OpenAIGatewayService.Forward` 提前进入 `codex_video_read_bridge.go`，逐轮处理工具结果。普通 Responses 的 Astra 预处理位于该分流之后。
@@ -614,7 +621,7 @@ OpenAI 账号调度:
 
 - 默认关闭: `gateway.request_archive.enabled=false`, `capture_response=false`(与 `backend/internal/config/config.go` 默认一致)。
 - 开启后位于请求热路径, 会 `io.ReadAll` 完整请求体; `capture_response=true` 时只记录响应大小、hash、流式标记和 token `usage`, 不保存响应正文, 以降低归档体积。
-- 响应 usage 支持从非流式 JSON 的 `usage` / `response.usage` / `usageMetadata`(Gemini)/ `message.usage`(Anthropic `message_start` 兜底)读取, 也会从 SSE `data:` JSON 事件中提取最后一次非空 usage(含无尾换行的终止事件兜底; 单行超 256KB 被裁剪后碎片行降级 fragment 提取); 非流式只保留 256KB 尾部窗口, 提取在请求结束后执行一次。
+- 响应 usage 支持从非流式 JSON 的 `usage` / `response.usage` / `usageMetadata`(Gemini)/ `interaction.usage`(Gemini Interactions SSE)/ `message.usage`(Anthropic `message_start` 兜底)读取, 也会从 SSE `data:` JSON 事件中提取最后一次非空 usage(含无尾换行的终止事件兜底; 单行超 256KB 被裁剪后碎片行降级 fragment 提取); 非流式只保留 256KB 尾部窗口, 提取在请求结束后执行一次。
 - 写入为异步有界队列(`gateway.request_archive.queue_size`, 默认 1024): 热路径只入队, 后台单 goroutine 持有当日文件句柄并按日期轮转, 队列满时丢弃记录不阻塞请求。
 - 管理后台 `/admin/settings` 的 Gateway 标签页可热切换 `enabled`、`capture_response` 和归档目录 `dir`(后端接口 `GET/PUT /api/v1/admin/settings/request-archive`)。自定义 dir 必须为绝对路径, 保存时校验磁盘存在/目录可创建/可写(`internal/service/request_archive_dir.go`), 响应附带磁盘容量(`internal/pkg/diskspace`); 写入端经 `writer.SetDir` 在下一条记录生效, token_analysis 索引器同源跟随; 历史文件不自动迁移。请求体截断上限 `max_request_body_bytes` 同样可在该设置页热改(MB 输入框; 代码默认 16MB, 持久化 0/等于默认=未自定义回退 config, 合法范围 64KB~512MB, 中间件每请求读运行态缓存即时生效); 响应截断上限 `max_response_body_bytes` 和 `queue_size` 仍由实际加载的 `config.yaml` 控制, 修改后需重启。
 - Token Analysis 索引(`internal/service/token_analysis_indexer.go`)读取归档 request 行时会做项目归因(`internal/service/project_attribution.go`): 从 Claude Code system prompt / Codex `<cwd>` / Copilot 附件路径提取工作目录与项目名, 写入 `token_analysis_request_summaries.client_workdir/client_project/client_branch/attribution_source`; 已知仓库根持久化在 `token_analysis_project_roots`, 供 Copilot 路径前缀匹配跨天累积。聚合接口 `GET /api/v1/admin/token-analysis/projects` 按"项目 × 成员"汇总 token 消耗, 未归因请求显式归入 `unattributed`。设计与实测命中率见 `docs/features/token-analysis-project-attribution-design-cn.md`。
