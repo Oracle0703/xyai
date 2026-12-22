@@ -1,5 +1,9 @@
 # Sub2API llm-wiki 基线
 
+## 上游同步 0.2.31
+
+Unix 热重载及生图结果有效期见 [ops](ops.md)，Gemini Interactions、视频中继与错误码见 [backend](backend.md)，风控日志原文与摘要长度见 [security](security-and-reliability.md)，8K 与倍率变化见 [计费](data-and-domain.md)，管理界面见 [frontend](frontend.md)。[合并审核](../../docs/upstream-sync/2026-12-21-v0.2.31/review.md)
+
 ## OpenAI 视频文件与 Codex 缓存
 
 视频读取的部署开关及实例亲和见 [ops](ops.md)，接口和缓存前缀见 [backend](backend.md)，逐轮结算见 [data-and-domain](data-and-domain.md)。同版本起非流式请求在客户端断开后默认续跑并计费，开关与并发占用见 [ops](ops.md#非流式请求断开后续跑)。[v0.2.30 合并审核](../../docs/upstream-sync/2026-12-17-v0.2.30/review.md)

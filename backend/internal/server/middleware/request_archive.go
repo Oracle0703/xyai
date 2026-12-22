@@ -193,6 +193,7 @@ func shouldArchiveGatewayRequest(c *gin.Context) bool {
 		path == "/chat/completions" ||
 		strings.HasPrefix(path, "/v1beta/models/") ||
 		strings.HasPrefix(path, "/antigravity/v1beta/models/") ||
+		path == geminiInteractionsPath ||
 		path == "/v1/images/generations" ||
 		path == "/v1/images/edits" ||
 		path == "/images/generations" ||
@@ -683,11 +684,12 @@ func (w *requestArchiveResponseWriter) captureSSELineUsage(line string) {
 }
 
 // archiveUsageJSONPaths 覆盖 OpenAI Chat/Responses(`usage` / `response.usage`)、
-// Anthropic Messages(`usage`)和 Gemini(`usageMetadata`)。
+// Anthropic Messages(`usage`)、Gemini(`usageMetadata`)和 Gemini Interactions
+// (非流式 `usage`, SSE 终止事件 `interaction.usage`)。
 // `message.usage` 兜底 Anthropic SSE 流死在 message_delta 之前的情况:
 // 此时只有 message_start 携带嵌套 usage(input/cache tokens), 放在最后
 // 以免抢占 message_delta 顶层 usage(累计全量值)的覆盖优先级。
-var archiveUsageJSONPaths = []string{"usage", "response.usage", "usageMetadata", "message.usage"}
+var archiveUsageJSONPaths = []string{"usage", "response.usage", "usageMetadata", "interaction.usage", "message.usage"}
 
 func extractArchiveUsageFromJSON(data []byte) map[string]any {
 	for _, path := range archiveUsageJSONPaths {

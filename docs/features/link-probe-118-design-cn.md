@@ -99,7 +99,7 @@
 
 ### 5.1 连接采样
 
-沿用旧采集器的方式：`ss -HtinpeO state established '( dport = :443 or sport = :52997 )'`，只取 sub2api 进程的连接。工作日 09:00–19:00 每 5 秒一次，其余时间每 30 秒一次。
+沿用旧采集器的方式：`ss -HtinpeO state established '( dport = :443 or sport = :52997 )'`，只取 sub2api 进程的连接：systemd MainPID 加上它的同名直接子进程（`collector.py#service_pids`）。0.2.31 起 MainPID 默认是只持有监听端口的 Supervisor，业务连接都在子进程 Worker 上，热重载时新旧两个 Worker 并存；插件进程名不同，不计入。工作日 09:00–19:00 每 5 秒一次，其余时间每 30 秒一次。
 
 分组：本地端口 52997 的归 `client`；对端地址属于配置的上游域名解析结果的按域名分组（默认 `chatgpt.com`、`api.openai.com`，解析结果每 15 分钟刷新）；其余 443 连接归 `other_upstream`。
 
@@ -290,6 +290,8 @@ for script in tools/netprobe/*.sh; do bash -n "$script" || exit 1; done
 三处 `BUILD` 均记录包号 `831fabe2db14`。118 的程序和 systemd 清单分别通过 10/10、2/2 项校验，内网客户端分别通过 2/2、1/1 项。124 的程序清单通过 10/10 项；该机没有 systemd 清单，已单独比对服务单元与 124 安装包中的文件，SHA-256 一致。
 
 **运行包与源码。** 118 和 124 的 `BUILD` 记录了部署时的 Git 基线 `e777ad2cb`。部署时的工作区修复保存于 stash 快照 `5dbb17661`，现归档在探针提交 `01ff14957`。使用 §13 所列 SHA-256 的原 Linux amd64 二进制，按部署规则对 28 项文件复算，该提交得到现场包号 `831fabe2db14`；其父提交（GitHub `main` 基线 `51321e10d`）得到 `fc900f73fa68`。归档版本的 40 项探针测试在 CPython 3.8.20 和 3.11.0 上分别通过。
+
+**0.2.31 兼容（2026-12-22，未部署）。** 包 `831fabe2db14` 只认 MainPID，sub2api 升到 0.2.31 后会采不到任何业务连接，且不报错。仓库源码已改为识别 Worker，包号随之变化，42 项探针测试在本机通过，未在真实 Supervisor 进程上验证。在运行采集器的机器（核验时为 124）升级 sub2api 前，先重新部署采集器，或给 sub2api 设 `SUB2API_NO_SUPERVISOR=1` 保持单进程。升级后确认 `summary.json` 的样本里有 `client` 组连接。
 
 **历史验收（2026-12-02，北京时间）**
 

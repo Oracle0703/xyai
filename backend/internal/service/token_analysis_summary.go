@@ -338,6 +338,10 @@ func summaryResponsesRequest(root map[string]any, summary *TokenAnalysisBodySumm
 		}
 		role := strings.ToLower(strings.TrimSpace(tokenAnalysisString(item["role"])))
 		itemType := tokenAnalysisString(item["type"])
+		if role == "" && (itemType == "user_input" || itemType == "text") {
+			// Gemini Interactions 的 input 用 step/content 类型表示用户输入, 不带 role。
+			role = "user"
+		}
 		if role == "" && tokenAnalysisIsToolOutputItemType(itemType) {
 			// 工具输出不是用户文本; 结果所在字段随类型而定。输出里也可能带图片
 			// (如 function_call_output 的 input_image 块), 同样计入图片数。
@@ -360,7 +364,11 @@ func summaryResponsesRequest(root map[string]any, summary *TokenAnalysisBodySumm
 		case "user":
 			// assistant 文本、函数调用、reasoning 等不是用户输入, 不计入 UserChars。
 			summary.UserChars += len([]rune(tokenAnalysisExtractText(content)))
-			if input := tokenAnalysisUserInputText(item["content"]); strings.TrimSpace(input) != "" {
+			userContent := item["content"]
+			if itemType == "text" {
+				userContent = item
+			}
+			if input := tokenAnalysisUserInputText(userContent); strings.TrimSpace(input) != "" {
 				summary.LastUserPreview = input
 			}
 		}

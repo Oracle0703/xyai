@@ -485,7 +485,8 @@ func requestInterceptScopeFromEndpoint(endpoint string) string {
 		return RequestInterceptScopeChatCompletions
 	case strings.Contains(endpoint, "/responses"):
 		return RequestInterceptScopeResponses
-	case strings.Contains(endpoint, "/v1beta/models/"), strings.Contains(endpoint, "/antigravity/v1beta/models/"):
+	case strings.Contains(endpoint, "/v1beta/models/"), strings.Contains(endpoint, "/antigravity/v1beta/models/"),
+		strings.HasSuffix(strings.TrimRight(endpoint, "/"), "/v1beta/interactions"):
 		return RequestInterceptScopeGemini
 	case strings.Contains(endpoint, "/images/"):
 		return RequestInterceptScopeImages

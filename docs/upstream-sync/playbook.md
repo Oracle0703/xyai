@@ -80,6 +80,7 @@
 | 生图 | `/image-gen` 页面和图片生成网关可用，不能被普通文本 Codex 请求误触发。 |
 | 空上游响应 | 200 但无可见内容、无 tool calls、无 usage，不能返回成功空响应。 |
 | 生产样本 | `fixtures/`、`report/`、`runtime-report*` 不提交。 |
+| 风控日志原文 | `contentModerationRedactSecrets=false`，普通审核、命中和 Prompt Risk 摘要都保留 12000 字（`maxModerationInputExcerptRunes`）。上游改脱敏规则或截断长度时，把新规则放进 `applyContentModerationSecretRedaction`，不改这两个本地值。`TestContentModerationLogKeepsLocalExcerptContract` 锁定（0.2.31 初次合并时被静默覆盖） |
 | 用户用量账户列 | `GET /api/v1/usage` 列表向记录所有者返回 `account{id,name}`，`/usage` 页显示账户列（2026-11-11 本地定制）。上游的 `usageLogFromServiceUser` 注释和 `usage_handler_request_type_test.go` 断言用户响应不含 `"account":`，冲突时保留本地；账号倍率、账号计费、上游模型仍仅管理端可见。 |
 
 ## 验证清单
@@ -140,7 +141,7 @@
 
 | 规则 | 要求 |
 | --- | --- |
-| 新网关入口 | 上游新增的路由（含根级别名）必须经过 `RequestArchive -> RequestIntercept`；Responses path guard 必须位于 `RequestIntercept` 之前（`guardResponsesSubpath(requestIntercept)`），否则 Gemini wildcard 等路由会短路 guard（0.1.170、0.1.171、0.1.173、0.1.176 根级 `/x_search`、0.2.7 Seedance）。当前根级路由统一走 `rootRoute` helper |
+| 新网关入口 | 上游新增的路由（含根级别名）必须经过 `RequestArchive -> RequestIntercept`；Responses path guard 必须位于 `RequestIntercept` 之前（`guardResponsesSubpath(requestIntercept)`），否则 Gemini wildcard 等路由会短路 guard（0.1.170、0.1.171、0.1.173、0.1.176 根级 `/x_search`、0.2.7 Seedance）。当前根级路由统一走 `rootRoute` helper。**挂了中间件不等于生效**：归档 `shouldArchiveGatewayRequest`、拦截 `shouldInterceptGatewayRequest` 各有路径白名单，拦截还要有对应协议的文本抽取与回复格式，Prompt Risk 按协议读固定字段。新入口要用完整路由测试确认三者都起作用（0.2.31 `/v1beta/interactions` 初次合并时三者都被绕过） |
 | 新管理路由 | 上游新增 `/api/v1/admin/**` 路由时，对照 `backend/internal/service/admin_permission.go` 做显式授权决策；保持子管理员默认拒绝也是有效结论，扩权需独立产品/安全决策（0.1.161 Ops ingress/auth-cache 路由） |
 | 防递归签名头 | 上游重构审核/安全链路时，确认 `X-Sub2API-Prompt-Risk-Judge` 仍传给本地 legacy moderation（0.1.160） |
 | 上游改动内容审核的调用时机 | 本地 Prompt Risk 在 `ContentModerationService.Check` 内。上游推迟、跳过或拆分 `Check` 时，按入口逐条对照（HTTP 选号前/选号后、WS 首轮/后续轮）Prompt Risk 是否仍符合 `docs/features/codex-prompt-risk-filter-design-cn.md` §5.1；各入口结果不一致即为待处理项，取舍由用户决定并写回设计文档（0.2.27 排除账户） |

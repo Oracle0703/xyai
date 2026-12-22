@@ -1,6 +1,6 @@
 # Codex Prompt 风险过滤器设计（网关侧前置审查）
 
-更新：2026-12-03（0.2.27 上游同步：排除账户同时豁免 prompt-risk，见 §2、§5.1）。状态：**已实现并在 main（`26f6363af`）中；默认关闭（`enabled=false`、`mode=observe`）。LLM 语义复核（judge）已实现，默认关闭；HTTP 回环防护已补强（§6.3）。生产是否已开启以生产 settings 为准，本文不记录。**
+更新：2026-12-22（0.2.31 上游同步：接入 Gemini Interactions，见 §4.4；日志摘要口径见 §5.4）。状态：**已实现并在 main（`26f6363af`）中；默认关闭（`enabled=false`、`mode=observe`）。LLM 语义复核（judge）已实现，默认关闭；HTTP 回环防护已补强（§6.3）。生产是否已开启以生产 settings 为准，本文不记录。**
 
 本文是 Codex Prompt 风险过滤器（含 LLM 语义复核 judge）的唯一文档，包含需求、规则、配置合同、代码位置、易错点和验证方式。设计审核、实现审核和 judge 上线前审查的结论都已写入正文；审核原文与证据目录已移出仓库，最后存在于提交 `26f6363af`（可用 `git show 26f6363af:docs/reviews/codex-prompt-risk-filter-design-audit-cn.md`、`…/codex-prompt-risk-filter-implementation-audit-cn.md`、`…/prompt-risk-judge-release-review-cn.md` 查看）。
 
@@ -112,6 +112,7 @@
 | `full`（显式 opt-in） | 扫请求体内全部 user turn；仍排除 assistant/system/工具输出 |
 
 - 协议：Chat/Anthropic 读 `messages`，Responses 读 `input`，Gemini 读 `contents`，Images 读 `prompt`；未知协议三者都试。
+- Gemini Interactions（`POST /v1beta/interactions`）沿用 `gemini` 协议标识，但用户输入在 `input`，由 `collectGeminiInteractionUserInput` 抽取。支持字符串、单个 content、content 数组、`user_input` step 数组和带 `role` 的旧式轮次；`model_output`、`thought`、`system_input`、`*_call`、`*_result` 与非 user 角色不算 user item。请求拦截用同一套规则取最新一轮文本（`NewestGeminiInteractionUserText`）。
 - Responses 中 `function_call`、`function_call_output`、`reasoning`、`computer_call(_output)`、`web_search_call`、`file_search_call`、`item_reference` 不算 user item；带非 user `role` 的 item 也不算。
 - 抽取后统一剥离 `<environment_context>`、`<user_instructions>`、`<system-reminder>` 包裹（`stripPromptRiskWrappers`），文本收集使用 `moderationTextCollector{filterReminders: true}`。
 
@@ -171,7 +172,7 @@
 
 ### 5.4 日志、指标与筛选
 
-- 复用 `content_moderation_logs`，**无 migration**：`mode='prompt_risk'`；`highest_category=prompt_risk_<level>`；`highest_score` 为截断后的累计分；`input_excerpt` 沿用 240 rune 截断与密钥脱敏，留存走既有清理。
+- 复用 `content_moderation_logs`，**无 migration**：`mode='prompt_risk'`；`highest_category=prompt_risk_<level>`；`highest_score` 为截断后的累计分；`input_excerpt` 保留 12000 rune（`maxModerationInputExcerptRunes`），原文不脱敏（`contentModerationRedactSecrets=false`，本地定制，见 wiki [安全基线](../../llm-wiki/wiki/security-and-reliability.md#上游同步-0231)），留存走既有清理。
 - 命中证据写 `category_scores`（JSONB，`map[string]float64`），键为 `level:source:keyword`，值为单词分数。judge 结果另写 `judge:risk:<none|low|high>=1`、`judge:latency_ms`、`judge:downgraded=1`、`judge:error=1`；judge 理由追加到 `input_excerpt`，judge 错误写入 `error`。
 - 指标：`recordPreBlockSyncMetric` 的 blocked 分支包含 `prompt_risk_block`。
 - 管理端结果筛选（`buildContentModerationLogWhere`）：
@@ -336,6 +337,7 @@ cd ../frontend && pnpm run typecheck
 | --- | --- |
 | `prompt_risk_test.go` | 误杀集/中/高分类、两个中风险不升级、observe 收敛、豁免封顶、去重、分数不溢出、`includesGroup`、`Validate`、`validateRaw` 拒非法枚举与放行空值、词边界、`prompt_risk_block` 计入 blocked |
 | `prompt_risk_input_test.go` | Codex 包裹剥离、工具输出不算用户意图、newest 只取最新一轮、full 扫全部 user turn、历史高危不复触发、同轮多 item |
+| `gemini_interactions_input_local_test.go` | Interactions 各种 `input` 形态的 newest/full 抽取、经 `Check` 的真实拦截、工具结果不触发、拦截 scope、日志摘要 12000 字且不脱敏 |
 | `prompt_risk_judge_test.go` | payload/解析、normalize、`validateRaw`、成功/非 2xx/超时/坏 JSON/超大响应/并发满均 fail-open、URL 白名单、融合降级与保持拦截、豁免短路、context 标记、回环头发送与入站跳过、judge 关闭时忽略回环头、key 掩码与沿用 |
 | `content_moderation_runtime_cache_test.go`、`content_moderation_merge_contract_test.go` | 快照缓存、保存后立即生效、刷新失败保留旧快照与退避、白名单跨更新保留、排除账户先于 prompt-risk（`TestExcludedAccountAlsoExemptsPromptRisk`） |
 | `repository/content_moderation_repo_test.go` | `TestBuildContentModerationLogWhere_PassExcludesObserve` |

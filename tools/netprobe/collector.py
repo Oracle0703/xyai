@@ -47,8 +47,26 @@ def rate(text):
     return float(match[1]) * 1000 ** (" KMGT".index(match[2].upper() or " ")) if match else None
 
 
-def parse_ss(line, pid, printed=()):
-    if not pid or not re.search(r"\bpid=" + str(int(pid)) + r",", line):
+def service_pids(main, errors):
+    """MainPID plus its same-program children.
+
+    Since sub2api 0.2.31 the systemd MainPID is a supervisor that only holds the
+    listener; workers, its direct children, own every connection, and two of them
+    overlap during a hot reload.  Plugin processes run under another name and are
+    left out.  MainPID always matches the query, so ps exits 0 without children.
+    """
+    if not main:
+        return set()
+    rows = [line.split(None, 1) for line in
+            command(["ps", "-o", "pid=,comm=", "-p", str(main), "--ppid", str(main)], errors).splitlines()]
+    names = {int(row[0]): row[1].strip() for row in rows if len(row) == 2 and row[0].isdigit()}
+    return {main} | {pid for pid, name in names.items() if name == names.get(main)}
+
+
+def parse_ss(line, pids, printed=()):
+    if isinstance(pids, int):
+        pids = {pids}
+    if not pids or not any(int(pid) in pids for pid in re.findall(r"\bpid=(\d+),", line)):
         return None
     parts = line.split(None, 4)
     if len(parts) != 5:
@@ -170,6 +188,7 @@ class PassiveCollector:
             self.refresh_at = mono + 900
         errors = {}
         pid = command(["systemctl", "show", "sub2api.service", "-p", "MainPID", "--value"], errors).strip()
+        pids = service_pids(int(pid) if pid.isdigit() else None, errors)
         raw = command(["ss", "-HtinpeO", "state", "established", "( dport = :443 or sport = :52997 )"], errors)
         # Every socket shares one kernel and one ss, so a counter printed for
         # any of them is supported for all of them.
@@ -178,7 +197,7 @@ class PassiveCollector:
         groups, prefixes, families = defaultdict(list), defaultdict(list), defaultdict(list)
         sources, targets, curr, kept = defaultdict(set), {}, {}, []
         for line in raw.splitlines():
-            s = parse_ss(line, int(pid) if pid.isdigit() else None, self.printed)
+            s = parse_ss(line, pids, self.printed)
             if not s:
                 continue
             client = s["sport"] == 52997

@@ -1,5 +1,13 @@
 # 运维, 配置与验证基线
 
+## 上游同步 0.2.31
+
+- Unix 默认由 Supervisor 管理 Worker，继承监听 FD。新版服务单元用 `SIGUSR2` 触发 reload，`SUB2API_NO_SUPERVISOR=1` 可回退单进程。先核对实际单元及主进程，再决定能否 reload。旧 Worker 内存中的视频文件不会迁到新进程。
+- 默认模式下 systemd MainPID 是只持有监听端口的 Supervisor，业务连接、日志和 CPU/内存都在它的子进程 Worker 上。按 PID 排查连接或核对程序时用 `ps -o pid,comm,args --ppid <MainPID>` 找 Worker。热重载只换 Worker，Supervisor 仍是旧程序，`tools/astra_release.py` 会因此拒绝执行，完整 `systemctl restart` 后恢复。
+- 旧链路探针包 `831fabe2db14` 只认 MainPID，sub2api 升级后会静默采不到业务连接。升级前先更新采集器或设 `SUB2API_NO_SUPERVISOR=1`，见[探针文档 §10](../../docs/features/link-probe-118-design-cn.md#10-验证)。
+- `server.shutdown_drain_seconds` 默认 0，整机停止时先将健康检查置为 503。`server.shutdown_timeout_seconds` 默认 5，热重载另用 `server.graceful_reload_timeout_seconds`，默认 600。见 `backend/internal/server/graceful/` 与 `backend/internal/config/config.go`。
+- 顶层 `image_task_result_ttl_seconds` 默认 86400 秒。API Key 的视频中继需账号显式开启，下面的继承规则适用于 OAuth。
+
 ## 视频暂存部署
 
 `gateway.codex_video_read_bridge_enabled` 默认关闭，见 `deploy/config.example.yaml`。账号显式值优先，其次渠道，最后取全局。多副本启用前，应按 Authorization 让上传、Responses 和删除命中同一实例。文件仅存进程内存，重启即失效，Redis 不共享文件。排查先核对开关、实例和 15 分钟有效期。
@@ -405,7 +413,7 @@ curl -fsS http://127.0.0.1:52997/ | head -5
 
 `curl` 返回 `<!doctype html>` 和 `<html lang="zh-CN">` 说明前端已正确嵌入。
 
-部署后核对清单（2026-10-25/26 两次部署沿用）：本机与公网 `/health` 返回 200 且 `status=ok`；本次改动涉及的页面路由返回 200，且线上对应 `assets/*.js` 与本次构建产物逐字节一致；运行中进程的二进制（`/proc/<pid>/exe`）与磁盘 `bin/server` 的 SHA-256 相同、`NRestarts=0`；记录 Redis、PostgreSQL、Nginx 部署前后的 PID 与启动时间，证明只重启了 sub2api；启动日志无 ERROR/FATAL/panic（既有 trusted_proxies/CORS 警告除外）。这些只证明构建与启动正确，不替代新功能的业务验收。`systemctl restart sub2api` 会进入应用启动流程, 应用启动会自动执行 `backend/migrations` 中未执行的 SQL migration; 不要手动处理数据库。若启动失败, 先看 `journalctl -u sub2api -n 120 --no-pager`。
+部署后核对清单（2026-10-25/26 两次部署沿用）：本机与公网 `/health` 返回 200 且 `status=ok`；本次改动涉及的页面路由返回 200，且线上对应 `assets/*.js` 与本次构建产物逐字节一致；运行中进程的二进制（`/proc/<pid>/exe`，0.2.31 起 MainPID 与其 Worker 子进程都要查）与磁盘 `bin/server` 的 SHA-256 相同、`NRestarts=0`；记录 Redis、PostgreSQL、Nginx 部署前后的 PID 与启动时间，证明只重启了 sub2api；启动日志无 ERROR/FATAL/panic（既有 trusted_proxies/CORS 警告除外）。这些只证明构建与启动正确，不替代新功能的业务验收。`systemctl restart sub2api` 会进入应用启动流程, 应用启动会自动执行 `backend/migrations` 中未执行的 SQL migration; 不要手动处理数据库。若启动失败, 先看 `journalctl -u sub2api -n 120 --no-pager`。
 
 ## 验证命令
 

@@ -9,7 +9,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from classify import classify_window, mechanisms, scope
-from collector import COUNTERS, PassiveCollector, aggregate, difference, parse_ss, prefix
+from collector import COUNTERS, PassiveCollector, aggregate, difference, parse_ss, prefix, service_pids
 from hoststats import qdisc
 from report import parse_datetime, write_daily
 
@@ -86,7 +86,7 @@ class SocketTests(unittest.TestCase):
 
     def test_collector_learns_which_counters_ss_prints(self):
         quiet = REAL.replace("retrans:0/287 ", "").replace("sk:5e0cad", "sk:5e0cae")
-        outputs = iter(["1234\n", REAL + "\n" + quiet + "\n"])
+        outputs = iter(["1234\n", "   1234 server\n", REAL + "\n" + quiet + "\n"])
         with mock.patch("collector.command", side_effect=lambda *args, **kwargs: next(outputs)):
             collector = PassiveCollector({"upstream_domains": []})
             collector.host = mock.Mock(**{"sample.return_value": {}})
@@ -98,6 +98,27 @@ class SocketTests(unittest.TestCase):
         second = next(s for s in collector.previous.values() if s["cookie"] == "5e0cae")
         self.assertEqual(second["retrans_segs"], 0)
         self.assertIsNone(second["rcv_ooopack"])
+
+    def test_worker_sockets_are_sampled_under_a_supervisor(self):
+        # MainPID 1000 is the supervisor, 1234/1300 are workers overlapping in a
+        # hot reload, 1400 is a plugin, 1500 is an unrelated process.
+        lines = [REAL.replace("pid=1234", "pid=%d" % pid).replace("sk:5e0cad", "sk:%x" % pid)
+                 for pid in (1234, 1300, 1400, 1500)]
+        outputs = iter(["1000\n", "   1000 server\n   1234 server\n   1300 server\n   1400 my plugin\n",
+                        "\n".join(lines) + "\n"])
+        with mock.patch("collector.command", side_effect=lambda *args, **kwargs: next(outputs)):
+            collector = PassiveCollector({"upstream_domains": []})
+            collector.host = mock.Mock(**{"sample.return_value": {}})
+            sample = collector.sample()
+            collector.close()
+        self.assertEqual(sample["pid"], 1000)
+        self.assertEqual(sample["groups"]["client"]["connections"], 2)
+        self.assertEqual({s["cookie"] for s in collector.previous.values()}, {"4d2", "514"})
+
+    def test_service_pids_without_main_or_ps_output(self):
+        self.assertEqual(service_pids(None, {}), set())
+        with mock.patch("collector.command", return_value=""):
+            self.assertEqual(service_pids(1234, {}), {1234})
 
     def test_deltas_are_paired(self):
         s = parse_ss(REAL, 1234)

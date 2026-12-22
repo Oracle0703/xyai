@@ -401,6 +401,7 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 			terminal.ObserveDataLine(trimmedPayload)
 			if trimmedPayload != "[DONE]" {
 				observer.ObserveOpenAI([]byte(payload), strings.TrimSpace(gjson.Get(payload, "type").String()))
+				MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, []byte(payload), requestID)
 				normalizedPayload := normalizeOpenAICompatibleChatUsageJSON([]byte(payload), "usage")
 				if len(normalizedPayload) > 0 {
 					payload = string(normalizedPayload)
@@ -637,6 +638,7 @@ func (s *OpenAIGatewayService) bufferRawChatCompletions(
 		observer = beginUpstreamResponseModelObservation(c)
 	}
 	observer.ObserveOpenAI(respBody, strings.TrimSpace(gjson.GetBytes(respBody, "type").String()))
+	MarkOpenAIUpstreamSafetyEvent(c, resp.StatusCode, respBody, requestID)
 	respBody = normalizeOpenAICompatibleChatUsageJSON(respBody, "usage")
 
 	var usage OpenAIUsage

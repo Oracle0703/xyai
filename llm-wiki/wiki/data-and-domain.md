@@ -1,5 +1,10 @@
 # 数据与领域基线
 
+## 上游同步 0.2.31
+
+- `backend/migrations/253_group_image_price_8k.sql` 增加可空 `groups.image_price_8k DECIMAL(20,8)`。Gemini Nano Banana 3 支持 8K 图片定价。按 token 结算且启用独立生图倍率时，仅图片 token 走该倍率，文本与缓存仍按基础倍率。GLM-5.4、GLM-5.3-FlashX 兜底价上调。
+- `subscription_service.go` 按归一化订阅快照计算进度，部门范围拒绝与仓储异常仍透传。OpenAI 额度读取与重置兑换分离，本地 GPT 额度展示仍用独立的 `QueryUsageReadOnly`。
+
 ## OpenAI 视频多轮计费
 
 `backend/internal/service/openai_gateway_usage.go` 中 `calculateOpenAIRecordUsageTokenCostForResult` 对 TurnUsages 按轮计算 token 成本并汇总，按轮处理服务等级和分组平价规则。非 token 模式按最大上下文轮次及其等级计算一次。无轮次时沿用单次计算。图片缺价与零成本模式继续走本地判定。

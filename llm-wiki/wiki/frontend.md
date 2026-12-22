@@ -1,5 +1,9 @@
 # 前端知识基线
 
+## 上游同步 0.2.31
+
+`frontend/src/components/layout/AppSidebar.vue` 通过 channelNavItems 统一渠道入口可见性，GPT 额度入口仍由 flagGPTQuota 控制。`frontend/src/views/admin/RiskControlView.vue` 同时区分 Prompt Risk 观察、阻断与上游 OpenAI 安全拒绝、Claude Safeguard。OpenAI API Key 视频中继需在账号显式启用。
+
 ## 视频桥接与组合分组导入
 
 OpenAI 账号创建和编辑弹窗及 `frontend/src/views/admin/ChannelsView.vue` 支持 video_read 覆盖。继承与显式关闭需区分。组合分组 Key 在 `frontend/src/views/user/KeysView.vue` 导入 CC Switch 时可选 Claude Code、Codex HTTP 或 Gemini CLI，生成逻辑见 `frontend/src/utils/ccswitchImport.ts`。
