@@ -1,6 +1,6 @@
 # v0.2.31 合并审核
 
-2026-12-21 · `feature/hy/10250_merge_sub2api_231` · 第一父 `792b25eb991aaf0e23ce2505131b44452fc59d30` · 上游 `Wei-Shaw/sub2api main@eb78a3370021d777dba47b3c5774e8165c49eea3` · 2026-12-22 复核后已修正（见 §3），未提交。
+2026-12-21 · `feature/hy/10250_merge_sub2api_231` · 第一父 `792b25eb991aaf0e23ce2505131b44452fc59d30` · 上游 `Wei-Shaw/sub2api main@eb78a3370021d777dba47b3c5774e8165c49eea3` · 2026-12-22 复核后已修正（见 §3），合并提交 `0a4540dfe42fbe31e07758ebca914d7d66b28371`。
 
 ## 1. 范围
 

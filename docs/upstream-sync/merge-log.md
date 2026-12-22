@@ -2486,3 +2486,5 @@ git log --oneline d515c3045ce8..eb2b8632ded6
 - 采用上游生命周期、脱敏、渠道开关和冲突重叠测试，保留本地任务、归档拦截、Prompt Risk、用量解析、只读额度与部门权限。Go 三套、隔离仓储、安全审计、Vitest 与构建通过，Windows lint 7 项及 tidy 差异见[审核记录](2026-12-21-v0.2.31/review.md)。
 
 - 2026-12-22 复核修正（未提交）：上一条中“采用上游脱敏”改为保留本地原文日志与 12000 字摘要，上游规则备用。`/v1beta/interactions` 补齐归档、请求拦截与 Prompt Risk 接入，初次合并时三者实际未生效。`tools/netprobe` 采集器改为识别 Supervisor 的 Worker。service、handler、server 的 Go unit 与默认测试、vet、Linux 构建、探针与发布工具测试通过，上游审核漏读 `user_input` 只登记不修。见[审核记录](2026-12-21-v0.2.31/review.md)。
+
+- 2026-12-22 补记：v0.2.31 合并提交 `0a4540dfe42fbe31e07758ebca914d7d66b28371`，已含上述复核修正，双方父提交与本节基线、上游 SHA 一致。
