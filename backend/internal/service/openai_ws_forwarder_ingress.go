@@ -65,18 +65,20 @@ func newOpenAIWSDownstreamWriteContext(controlCtx context.Context, hooks *OpenAI
 
 // A scheduler retry re-enters with the same Gin context and the current
 // response.create as its first frame. Only a new client turn reads the switch.
-func beginAstraWSTurn(c *gin.Context, clientModel string, first bool) bool {
+// The group opt-out is not cached: hooks are rebuilt for each selected account.
+func beginAstraWSTurn(c *gin.Context, hooks *OpenAIWSIngressHooks, clientModel string, first bool) bool {
 	const key = "openai_ws_astra_turn_enabled"
+	restricted := hooks == nil || !astraUnrestricted(hooks.ReasoningEffortMappings)
 	if first && c != nil {
 		if cached, ok := c.Get(key); ok {
-			return cached == true
+			return cached == true && restricted
 		}
 	}
 	enabled := isAstraEffortModel(clientModel) && astraEffortEnabled()
 	if c != nil {
 		c.Set(key, enabled)
 	}
-	return enabled
+	return enabled && restricted
 }
 
 // Resolve the wire spelling only after channel/account mapping. A suffix on
@@ -92,11 +94,11 @@ func isAstraWSTurn(account *Account, clientModel, upstreamModel string) bool {
 	return isAstraRequest(account, clientModel) && openai.GPT63ModelID(upstreamModel) == astraEffortModel
 }
 
-func prepareOpenAIWSTurnEffort(ctx context.Context, account *Account, hooks *OpenAIWSIngressHooks, clientModel, upstreamModel string, original, payload []byte, enabled bool) ([]byte, *string, error) {
+func (s *OpenAIGatewayService) prepareOpenAIWSTurnEffort(ctx context.Context, account *Account, hooks *OpenAIWSIngressHooks, clientModel, upstreamModel string, original, payload []byte, enabled bool) ([]byte, *string, error) {
 	if !enabled || !isAstraWSTurn(account, clientModel, upstreamModel) {
 		return prepareGrokAutoWSEffort(ctx, account, hooks, clientModel, upstreamModel, payload)
 	}
-	var policy openAIReasoningEffortPolicy
+	policy := openAIReasoningEffortPolicy{astraDefault: s.astraDefaultEffort(ctx)}
 	if hooks != nil {
 		policy.maxEffort, policy.overLimit = hooks.MaxReasoningEffort, hooks.MaxReasoningEffortOverLimit
 		policy.mappings = hooks.ReasoningEffortMappings
@@ -325,7 +327,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		originalModel := strings.TrimSpace(values[1].String())
 		requestedReasoningEffort := CanonicalRequestedReasoningEffort(normalized, originalModel)
 		normalized = s.applyOpenAIRequestLocale(ctx, c, account, normalized, "ws")
-		astraEnabled := beginAstraWSTurn(c, firstNonEmpty(originalModel, ingressSessionOriginalModel), turn == 1)
+		astraEnabled := beginAstraWSTurn(c, hooks, firstNonEmpty(originalModel, ingressSessionOriginalModel), turn == 1)
 		var inheritedModel string
 		if astraEnabled {
 			inheritedModel = ingressSessionOriginalModel
@@ -474,7 +476,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		}
 		upstreamModel := normalizeOpenAIModelForUpstream(account, account.GetMappedModel(requestModel))
 		upstreamModel = openAIWSWireModel(account, originalModel, upstreamModel, astraEnabled)
-		normalized, requested, effortErr := prepareOpenAIWSTurnEffort(ctx, account, hooks, originalModel, upstreamModel, trimmed, normalized, astraEnabled)
+		normalized, requested, effortErr := s.prepareOpenAIWSTurnEffort(ctx, account, hooks, originalModel, upstreamModel, trimmed, normalized, astraEnabled)
 		if effortErr != nil {
 			return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, effortErr.Error(), effortErr)
 		}

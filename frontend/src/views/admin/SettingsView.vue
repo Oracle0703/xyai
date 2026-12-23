@@ -5944,6 +5944,33 @@
                 </p>
               </div>
 
+              <!-- GPT-6.3 Astra 全局档位 -->
+              <div>
+                <label
+                  for="openai-astra-reasoning-effort"
+                  class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                >
+                  {{ t("admin.settings.gatewayForwarding.openaiAstraReasoningEffort") }}
+                </label>
+                <select
+                  id="openai-astra-reasoning-effort"
+                  v-model="form.openai_astra_reasoning_effort"
+                  class="input max-w-xs"
+                  data-testid="openai-astra-reasoning-effort"
+                >
+                  <option
+                    v-for="effort in openAIAstraReasoningEfforts"
+                    :key="effort"
+                    :value="effort"
+                  >
+                    {{ effort }}
+                  </option>
+                </select>
+                <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                  {{ t("admin.settings.gatewayForwarding.openaiAstraReasoningEffortHint") }}
+                </p>
+              </div>
+
               <!-- OpenAI Codex UA -->
               <div>
                 <label
@@ -9281,6 +9308,9 @@ type SettingsTab =
   | "email"
   | "backup";
 const activeTab = ref<SettingsTab>("general");
+// GPT-6.3 Astra 没有低于 low 的档位
+const openAIAstraReasoningEfforts = ["low", "medium", "high", "xhigh", "max"];
+
 const settingsTabs = [
   { key: "general" as SettingsTab, icon: "home" as const },
   { key: "agreement" as SettingsTab, icon: "document" as const },
@@ -10235,6 +10265,7 @@ const form = reactive<SettingsForm>({
   enable_openai_request_timezone_rewrite: false,
   antigravity_user_agent_version: "",
   openai_codex_user_agent: "",
+  openai_astra_reasoning_effort: "medium",
   openai_codex_client_version: "",
   // 只读展示：自动同步任务写入的官方最新稳定版，不参与提交（提交载荷按字段显式构造）
   openai_codex_client_version_synced: "",
@@ -11903,6 +11934,7 @@ async function saveSettings() {
         form.antigravity_user_agent_version?.trim() || "",
       openai_codex_user_agent:
         form.openai_codex_user_agent?.trim() || "",
+      openai_astra_reasoning_effort: form.openai_astra_reasoning_effort,
       openai_codex_client_version:
         form.openai_codex_client_version?.trim() || "",
       openai_codex_version_auto_sync_enabled:

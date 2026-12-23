@@ -117,7 +117,7 @@ func (s *OpenAIGatewayService) prepareOpenAIHTTPEffort(ctx context.Context, c *g
 	if protocol == APIProtocolChatCompletions && (gjson.GetBytes(body, "messages").Exists() || !gjson.GetBytes(body, "input").Exists()) {
 		path = "reasoning_effort"
 	}
-	raw, policy := astraOriginalEffort(ctx, body, path), openAIHTTPReasoningPolicy(ctx, true)
+	raw, policy := astraOriginalEffort(ctx, body, path), astraHTTPPolicy(ctx)
 	if err := checkAstraAliasPolicy(astraHTTPClientModel(ctx, body), raw, policy); err != nil {
 		writeOpenAIReasoningEffortPolicyDeniedResponse(c, err)
 		return body, nil, err
@@ -163,7 +163,7 @@ func checkAstraDeclaration(raw string, policy openAIReasoningEffortPolicy, model
 // Messages normally checks the converted model. After a group switch, preserve
 // denials on both the incoming declaration and the original client choice.
 func prepareAstraMessagesEffort(ctx context.Context, body []byte, upstreamModel string) ([]byte, *string, error) {
-	policy := openAIHTTPReasoningPolicy(ctx, true)
+	policy := astraHTTPPolicy(ctx)
 	const path = "output_config.effort"
 	raw := astraOriginalEffort(ctx, body, path)
 	declared := astraRequestedEffort(body, path)
@@ -277,13 +277,22 @@ func normalizeAstraEffort(payload []byte, path, raw string, policy openAIReasoni
 	if max == "minimal" {
 		return payload, nil, errAstraIncompatibleLimit
 	}
-	effort := "medium"
-	// Under a low limit, a missing or below-low preference uses low even in
-	// deny mode: the client never asked for the medium the gateway would add.
-	if raw == "low" || (max == "low" && (raw == "" || raw == "none" || raw == "minimal")) {
-		effort = "low"
+	// The configured level fills a missing choice and caps an explicit one. A
+	// below-low choice keeps medium at most: it never asked for more reasoning.
+	level := policy.astraLevel()
+	effort := level
+	switch raw {
+	case "low", "medium", "high", "xhigh", "max":
+		effort = lowerReasoningEffort(raw, level)
+	case "none", "minimal":
+		effort = lowerReasoningEffort("medium", level)
 	}
 	rank, _ := reasoningEffortRank(max)
+	// These choices never exceed the group ceiling themselves, so even deny
+	// mode must follow the ceiling instead of rejecting what the gateway adds.
+	if rank > 0 && (raw == "" || raw == "none" || raw == "minimal") {
+		effort = lowerReasoningEffort(effort, max)
+	}
 	deny := NormalizeMaxReasoningEffortOverLimit(policy.overLimit) == ReasoningEffortOverLimitDeny
 	if rank > 0 && deny && (raw == "disabled" || raw == "persistent") {
 		return payload, nil, &ReasoningEffortOverLimitError{Requested: raw, Max: max}
@@ -294,6 +303,15 @@ func normalizeAstraEffort(payload []byte, path, raw string, policy openAIReasoni
 	}
 	out, err := writeAstraEffort(payload, path, effort)
 	return out, optionalTrimmedStringPtr(raw), err
+}
+
+func lowerReasoningEffort(a, b string) string {
+	rankA, _ := reasoningEffortRank(a)
+	rankB, _ := reasoningEffortRank(b)
+	if rankB < rankA {
+		return b
+	}
+	return a
 }
 
 // Replay filtering can shift indices. Rebuilt histories may also introduce an
@@ -366,7 +384,7 @@ func newAstraCompactEffort(ctx context.Context, body []byte, clientModel string)
 	return &astraCompactEffort{
 		clientModel: clientModel, requested: astraOriginalEffort(ctx, body, "reasoning.effort"),
 		fixed: normalizeReasoningEffortMappingSource(fixed), update: canonicalAstraChoice(update),
-		policy: openAIHTTPReasoningPolicy(ctx, true),
+		policy: astraHTTPPolicy(ctx),
 	}
 }
 

@@ -215,6 +215,7 @@ type SystemSettings struct {
 	EnableOpenAIRequestTimezoneRewrite     bool   `json:"enable_openai_request_timezone_rewrite"`
 	AntigravityUserAgentVersion            string `json:"antigravity_user_agent_version"`
 	OpenAICodexUserAgent                   string `json:"openai_codex_user_agent"`
+	OpenAIAstraReasoningEffort             string `json:"openai_astra_reasoning_effort"`
 	OpenAICodexClientVersion               string `json:"openai_codex_client_version"`
 	OpenAICodexClientVersionSynced         string `json:"openai_codex_client_version_synced"`
 	OpenAICodexVersionAutoSyncEnabled      bool   `json:"openai_codex_version_auto_sync_enabled"`

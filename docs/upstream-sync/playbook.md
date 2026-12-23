@@ -45,7 +45,7 @@
 | Redis 7+ 要求 | 避免 Redis 3 Lua 限制导致并发槽位脚本失败。 | Redis 版本校验、Redis/cache 错误分类、不要恢复 Redis 3 `TIME` workaround。 |
 | 并发错误分类 | 区分真实并发满和 Redis/cache 基础设施错误。 | Redis/cache/Lua 错误不能伪装成用户 429，应返回明确依赖错误或触发降级策略。 |
 | OpenAI Responses/Chat 兼容 | 兼容 Chat Completions、Responses、Codex/OAuth、第三方 OpenAI 兼容上游。 | `prompt_cache_key`、`previous_response_id`、reasoning、service_tier、Responses 支持探测和 fallback。 |
-| [GPT-6.3 Astra 本地强度限制](../features/openai-astra-reasoning-effort-design-cn.md) | `gpt-6.3-astra` 含等价拼写与档位后缀，原始名和实际型号均须命中。明确 low 保留，其他默认 medium。缺省及 none、minimal 遇 low 上限取 low，minimal 上限不兼容。 | 保留 `openai_gateway_astra_effort.go`、`openai_astra_switch.go` 与 HTTP、WS 逐轮接线、分组拒绝、压缩换模及用量回归，以及 `openai_account_scheduler.go` 中 `ReportOpenAIAccountScheduleResult` 对策略拒绝的豁免。上游模型能力表支持 max 与本地限制并存。即使无文本冲突也须核对实际出站请求。 |
+| [GPT-6.3 Astra 本地强度限制](../features/openai-astra-reasoning-effort-design-cn.md) | `gpt-6.3-astra` 含等价拼写与档位后缀，原始名和实际型号均须命中。未指定时用当前档位，更高的降到该档，更低的保留（none、minimal 最高按 medium）。档位先取分组的 Astra 专属映射，再取全局设置 `openai_astra_reasoning_effort`，默认 medium。分组上限优先，minimal 上限不兼容。 | 保留 `openai_gateway_astra_effort.go`、`openai_astra_switch.go`、`openai_astra_codex_catalog.go`（四个目录函数在计算 ETag 前调用）与 HTTP、WS 逐轮接线、分组拒绝、压缩换模及用量回归，以及 `openai_account_scheduler.go` 中 `ReportOpenAIAccountScheduleResult` 对策略拒绝的豁免。上游模型能力表支持 max 与本地限制并存。即使无文本冲突也须核对实际出站请求。 |
 | 大请求保护 | 针对超大 Chat Completions 请求中的历史 `role=tool` 输出进行观测和可控压缩。 | 默认 `warn` 只读；只有 `tool_output_compact` 且命中 allowlist 才改写请求。 |
 | 空响应兜底 | 上游 200 但无可见输出/无 usage/reasoning-only 时不能返回成功空流。 | reasoning-only empty stream 必须触发 failover 或错误兜底。 |
 | 本地启动/运维兼容 | Windows 本地启动、CORS、本地配置和运维监控适配。 | `start-local`、`stop-local`、本地 config 生成逻辑和健康检查约定。 |

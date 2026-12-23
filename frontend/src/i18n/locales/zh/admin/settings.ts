@@ -579,6 +579,8 @@ export default {
         antigravityUserAgentVersion: 'Antigravity UA 版本',
         antigravityUserAgentVersionPlaceholder: '1.23.2',
         antigravityUserAgentVersionHint: '留空时使用 ANTIGRAVITY_USER_AGENT_VERSION 或内置默认值 1.23.2；填写后后台设置优先。',
+        openaiAstraReasoningEffort: 'GPT-6.3 Astra 思考档位（全局）',
+        openaiAstraReasoningEffortHint: '未指定档位的请求使用此档，更高的请求降到此档，更低的保持不变（none、minimal 最高按 medium）。没选过档位的 Codex 用户在客户端刷新模型目录后跟随，预计 15 分钟内。分组自己的推理强度上限仍然优先，分组的映射不限制此档：调高前，请先把靠映射限制 Astra 的分组的上限设到想要的档位。单个分组要用不同档位，在该分组的推理强度映射中添加：类型精确，模型 gpt-6.3-astra，请求值 max，转发值选该分组的档位（选 max 表示不限制）。此后该分组不受本项影响。',
         openaiCodexUserAgent: 'OpenAI Codex UA',
         openaiCodexUserAgentPlaceholder: 'codex_cli_rs/0.146.1 (Ubuntu 22.4.0; x86_64) WindowsTerminal',
         openaiCodexUserAgentHint: '出站统一使用的完整 Codex User-Agent，用于自定义 OS / 架构 / 终端指纹。留空则按下方版本号拼出标准 codex_cli_rs 形态（推荐）。填写后首段和尾部的版本号仍会被下方版本号同步覆盖，避免这条 UA 停在填写时的旧版本——上游会根据客户端身份和版本进行风控分层，陈旧或非官方形态可能返回 server_is_overloaded。',

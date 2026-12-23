@@ -165,6 +165,10 @@ func (s *OpenAIGatewayService) BuildGroupConfiguredCodexModelsManifest(
 	if err != nil {
 		return nil, false, fmt.Errorf("build group configured Codex models: %w", err)
 	}
+	body, _, err = s.astraCodexCatalog(group, catalog).apply(ctx, body)
+	if err != nil {
+		return nil, false, err
+	}
 	manifest := &OpenAIModelsResponse{
 		Body: body,
 		ETag: codexModelsManifestBodyETag(body),
@@ -223,8 +227,11 @@ func (s *OpenAIGatewayService) MergeGroupConfiguredCodexModels(
 	if err != nil {
 		return fmt.Errorf("filter retired Codex models: %w", err)
 	}
-	body = filtered
-	if changed || retired {
+	body, leveled, err := s.astraCodexCatalog(group, accounts).apply(ctx, filtered)
+	if err != nil {
+		return err
+	}
+	if changed || retired || leveled {
 		manifest.Body = body
 		manifest.ETag = codexModelsManifestBodyETag(body)
 	}
@@ -947,7 +954,7 @@ func (s *GatewayService) BuildCodexModelsManifestForGroup(
 			compositeRoutesAvailable = false
 		}
 	}
-	return buildCodexModelsManifestForAccounts(
+	body, err := buildCodexModelsManifestForAccounts(
 		effectivePlatform,
 		modelIDs,
 		catalog,
@@ -955,6 +962,18 @@ func (s *GatewayService) BuildCodexModelsManifestForGroup(
 		compositeRoutes,
 		compositeRoutesAvailable,
 	)
+	if err != nil {
+		return nil, err
+	}
+	astra := astraCodexCatalog{group: group, accounts: catalog, settings: s.settingService, channels: s.channelService}
+	if effectivePlatform == PlatformComposite {
+		astra.target = func(slug string) (string, bool) {
+			platform, target, ok := resolveCodexCompositeModelTarget(slug, catalog, compositeRoutes, compositeRoutesAvailable)
+			return target, ok && platform == PlatformOpenAI
+		}
+	}
+	body, _, err = astra.apply(ctx, body)
+	return body, err
 }
 
 func buildCodexModelsManifestForAccounts(

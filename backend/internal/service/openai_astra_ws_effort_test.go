@@ -105,16 +105,16 @@ func TestAstraWSRetryKeepsTurnDecision(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "astra.disabled")
 	t.Setenv(astraDisableFileEnv, marker)
 	c := &gin.Context{}
-	require.True(t, beginAstraWSTurn(c, astraEffortModel, true))
+	require.True(t, beginAstraWSTurn(c, nil, astraEffortModel, true))
 	require.NoError(t, os.WriteFile(marker, nil, 0600))
-	require.True(t, beginAstraWSTurn(c, astraEffortModel, true))
-	require.False(t, beginAstraWSTurn(c, astraEffortModel, false))
+	require.True(t, beginAstraWSTurn(c, nil, astraEffortModel, true))
+	require.False(t, beginAstraWSTurn(c, nil, astraEffortModel, false))
 	require.NoError(t, os.Remove(marker))
-	require.False(t, beginAstraWSTurn(c, astraEffortModel, true))
-	require.True(t, beginAstraWSTurn(c, astraEffortModel, false))
+	require.False(t, beginAstraWSTurn(c, nil, astraEffortModel, true))
+	require.True(t, beginAstraWSTurn(c, nil, astraEffortModel, false))
 }
 
-func runAstraWSSession(t *testing.T, turns []astraWSTurn, configure func(*testing.T, *OpenAIWSIngressHooks), replayEfforts map[int]string) {
+func runAstraWSSession(t *testing.T, turns []astraWSTurn, configure func(*testing.T, *OpenAIWSIngressHooks), replayEfforts map[int]string, settings ...*SettingService) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	for _, mode := range []string{OpenAIWSIngressModeCtxPool, OpenAIWSIngressModePassthrough, OpenAIWSIngressModeHTTPBridge} {
@@ -125,6 +125,9 @@ func runAstraWSSession(t *testing.T, turns []astraWSTurn, configure func(*testin
 			account.Extra["openai_apikey_responses_websockets_v2_mode"] = mode
 			upstream := newStagedPassthroughConn()
 			svc := newPassthroughLifecycleService(cfg, upstream)
+			if len(settings) != 0 {
+				svc.settingService = settings[0]
+			}
 			svc.openaiWSPool = newOpenAIWSConnPool(cfg)
 			defer svc.openaiWSPool.Close()
 			svc.openaiWSPool.setClientDialerForTest(&stagedPassthroughDialer{conn: &astraWSPoolConn{upstream}})

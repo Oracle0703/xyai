@@ -480,6 +480,7 @@ const baseSettingsResponse = {
   enable_openai_request_timezone_rewrite: false,
   antigravity_user_agent_version: "",
   openai_codex_user_agent: "",
+  openai_astra_reasoning_effort: "medium",
   payment_enabled: true,
   payment_min_amount: 1,
   payment_max_amount: 10000,
@@ -767,6 +768,27 @@ describe("admin SettingsView payment visible method controls", () => {
     expect(updateSettings).toHaveBeenCalledWith(
       expect.objectContaining({ compact_home_enabled: true }),
     );
+  });
+
+  it("loads and saves the global Astra reasoning effort", async () => {
+    getSettings.mockResolvedValue({ ...baseSettingsResponse, openai_astra_reasoning_effort: "high" });
+    const wrapper = mountView();
+    await flushPromises();
+    await openGatewayTab(wrapper);
+
+    const select = wrapper.get<HTMLSelectElement>('[data-testid="openai-astra-reasoning-effort"]');
+    expect(select.element.value).toBe("high");
+    expect(select.findAll("option").map((option) => option.element.value)).toEqual([
+      "low", "medium", "high", "xhigh", "max",
+    ]);
+    await select.setValue("xhigh");
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+
+    expect(updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ openai_astra_reasoning_effort: "xhigh" }),
+    );
+    wrapper.unmount();
   });
 
   it("renders panel rate limit card and saves settings", async () => {

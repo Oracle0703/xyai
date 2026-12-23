@@ -750,7 +750,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	if initialRequestModel == "" {
 		initialRequestModel = openAIWSPassthroughRequestModelForFrame(firstClientMessage)
 	}
-	firstAstraEnabled := beginAstraWSTurn(c, initialRequestModel, true)
+	firstAstraEnabled := beginAstraWSTurn(c, hooks, initialRequestModel, true)
 	if hooks != nil && hooks.MapRequestModel != nil {
 		mappedModel, mapErr := hooks.MapRequestModel(1, initialRequestModel)
 		if mapErr != nil {
@@ -767,7 +767,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	if firstWireModel != "" && firstWireModel != strings.TrimSpace(gjson.GetBytes(firstClientMessage, "model").String()) {
 		firstClientMessage = s.ReplaceModelInBody(firstClientMessage, firstWireModel)
 	}
-	firstClientMessage, firstRequested, effortErr := prepareOpenAIWSTurnEffort(ctx, account, hooks, initialRequestModel, firstWireModel, originalFirstClientMessage, firstClientMessage, firstAstraEnabled)
+	firstClientMessage, firstRequested, effortErr := s.prepareOpenAIWSTurnEffort(ctx, account, hooks, initialRequestModel, firstWireModel, originalFirstClientMessage, firstClientMessage, firstAstraEnabled)
 	if effortErr != nil {
 		return NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, effortErr.Error(), effortErr)
 	}
@@ -1082,7 +1082,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 				}
 				originalResponseCreate = payload
 				requestModelForThisFrame = firstNonEmpty(usageMeta.requestModelForFrame(payload), capturedSessionModel)
-				astraEnabled = beginAstraWSTurn(c, requestModelForThisFrame, false)
+				astraEnabled = beginAstraWSTurn(c, hooks, requestModelForThisFrame, false)
 				var inheritedModel string
 				if astraEnabled {
 					inheritedModel = usageMeta.sessionRequestModel
@@ -1146,7 +1146,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 				if model != "" && model != strings.TrimSpace(gjson.GetBytes(payload, "model").String()) {
 					payload = s.ReplaceModelInBody(payload, model)
 				}
-				next, requested, err := prepareOpenAIWSTurnEffort(ctx, account, hooks, requestModelForThisFrame, model, originalResponseCreate, payload, astraEnabled)
+				next, requested, err := s.prepareOpenAIWSTurnEffort(ctx, account, hooks, requestModelForThisFrame, model, originalResponseCreate, payload, astraEnabled)
 				if err != nil {
 					return payload, nil, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, err.Error(), err)
 				}

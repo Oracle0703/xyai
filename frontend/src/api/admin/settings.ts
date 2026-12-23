@@ -673,6 +673,7 @@ export interface SystemSettings {
   enable_openai_request_timezone_rewrite: boolean;
   antigravity_user_agent_version: string;
   openai_codex_user_agent: string;
+  openai_astra_reasoning_effort: string;
   openai_codex_client_version: string;
   openai_codex_client_version_synced: string;
   openai_codex_version_auto_sync_enabled: boolean;
@@ -1002,6 +1003,7 @@ export interface UpdateSettingsRequest {
   enable_openai_request_timezone_rewrite?: boolean;
   antigravity_user_agent_version?: string;
   openai_codex_user_agent?: string;
+  openai_astra_reasoning_effort?: string;
   openai_codex_client_version?: string;
   openai_codex_version_auto_sync_enabled?: boolean;
   claude_code_client_version?: string;

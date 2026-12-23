@@ -133,7 +133,7 @@ func (s *OpenAIGatewayService) ForwardAsChatCompletions(
 	promptCacheKey string,
 	defaultMappedModel string,
 ) (*OpenAIForwardResult, error) {
-	ctx = withAstraHTTPSwitch(ctx, astraHTTPClientModel(ctx, body))
+	ctx = s.beginAstraHTTPAttempt(ctx, body)
 	body, requestedEffort, err := s.prepareOpenAIHTTPEffort(ctx, c, account, body, APIProtocolChatCompletions, defaultMappedModel)
 	if err != nil {
 		return nil, err

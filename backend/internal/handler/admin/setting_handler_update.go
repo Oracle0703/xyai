@@ -256,6 +256,7 @@ type UpdateSettingsRequest struct {
 	EnableOpenAIRequestTimezoneRewrite     *bool   `json:"enable_openai_request_timezone_rewrite"`
 	AntigravityUserAgentVersion            *string `json:"antigravity_user_agent_version"`
 	OpenAICodexUserAgent                   *string `json:"openai_codex_user_agent"`
+	OpenAIAstraReasoningEffort             *string `json:"openai_astra_reasoning_effort"`
 	OpenAICodexClientVersion               *string `json:"openai_codex_client_version"`
 	OpenAICodexVersionAutoSyncEnabled      *bool   `json:"openai_codex_version_auto_sync_enabled"`
 	ClaudeCodeClientVersion                *string `json:"claude_code_client_version"`
@@ -1460,6 +1461,14 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 			return
 		}
 	}
+	if req.OpenAIAstraReasoningEffort != nil {
+		normalized, ok := service.NormalizeOpenAIAstraReasoningEffort(strings.TrimSpace(*req.OpenAIAstraReasoningEffort))
+		if !ok {
+			response.Error(c, http.StatusBadRequest, "openai_astra_reasoning_effort must be one of low, medium, high, xhigh, max")
+			return
+		}
+		req.OpenAIAstraReasoningEffort = &normalized
+	}
 	if req.OpenAICodexClientVersion != nil {
 		// 该值会被拼进出站 User-Agent 与 version 头，必须是合法版本号；空串表示跟随自动同步。
 		normalized := strings.TrimSpace(*req.OpenAICodexClientVersion)
@@ -1789,6 +1798,12 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 				return *req.OpenAICodexUserAgent
 			}
 			return previousSettings.OpenAICodexUserAgent
+		}(),
+		OpenAIAstraReasoningEffort: func() string {
+			if req.OpenAIAstraReasoningEffort != nil {
+				return *req.OpenAIAstraReasoningEffort
+			}
+			return previousSettings.OpenAIAstraReasoningEffort
 		}(),
 		OpenAICodexClientVersion: func() string {
 			if req.OpenAICodexClientVersion != nil {
@@ -2368,6 +2383,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		EnableOpenAIRequestTimezoneRewrite:                     updatedSettings.EnableOpenAIRequestTimezoneRewrite,
 		AntigravityUserAgentVersion:                            updatedSettings.AntigravityUserAgentVersion,
 		OpenAICodexUserAgent:                                   updatedSettings.OpenAICodexUserAgent,
+		OpenAIAstraReasoningEffort:                             updatedSettings.OpenAIAstraReasoningEffort,
 		OpenAICodexClientVersion:                               updatedSettings.OpenAICodexClientVersion,
 		OpenAICodexClientVersionSynced:                         updatedSettings.OpenAICodexClientVersionSynced,
 		OpenAICodexVersionAutoSyncEnabled:                      updatedSettings.OpenAICodexVersionAutoSyncEnabled,

@@ -37,7 +37,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	}
 	beginUpstreamResponseModelObservation(c)
 	beginTokenAnalysisForwardFacts(c, body)
-	ctx = withAstraHTTPSwitch(ctx, astraHTTPClientModel(ctx, body))
+	ctx = s.beginAstraHTTPAttempt(ctx, body)
 	// A native compaction retry can cross the Astra boundary on this same account.
 	// Scope the pre-rewrite effort to this attempt, never to a later failover.
 	var compact *astraCompactEffort
