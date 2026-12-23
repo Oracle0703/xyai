@@ -1,5 +1,11 @@
 # 后端知识基线
 
+## 上游同步 0.2.32
+
+- Claude Opus / Sonnet 5.6 支持 1M 上下文、adaptive thinking 和 `output_config.effort`。Bedrock 默认映射到 global 推理配置，见 `backend/internal/domain/constants.go` 与 `backend/internal/pkg/claude/`。
+- `backend/internal/service/openai_gateway_passthrough.go` 在每次发送前从最终请求体取实际模型，缺失时用去空白的请求模型。压缩换模重试按本地 Astra 快照重算推理强度，再设置 UpstreamModel 并重新开始观察响应模型。不要在 Astra 去后缀时提前固定 UpstreamModel。
+- OpenAI Responses 清理占位工具，Codex OAuth 剥离 `max_tool_calls`。组合分组选号失败可按平台配置错误透传，见 [组合分组说明](../../docs/COMPOSITE_GROUPS.md#custom-response-when-no-account-can-be-selected)。
+
 ## 上游同步 0.2.31
 
 - `backend/internal/server/routes/gateway.go` 的 `POST /v1beta/interactions` 经过分组级归档与路由级拦截，模型从请求体读取。原 models 通配入口仍先验证 action。见 `gemini_interactions_handler.go`、`gemini_interactions_service.go`。

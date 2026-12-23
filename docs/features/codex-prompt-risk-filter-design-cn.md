@@ -207,7 +207,7 @@ judge 是本过滤器的一部分：关键词评估会真正拦截时，调一�
 | `prompt_template` | system 提示词；空则用内置 `defaultPromptRiskJudgePrompt`（判 none/low/high，"仅凭出现 vpn/proxy/代理/exploit/nmap 等词不能判风险……无法判断时倾向 low"，只输出 JSON） |
 | `trigger_levels` | 默认 `["high"]`；非法等级在 `validateRaw` 拒绝 |
 
-- 请求体：`temperature=0`、`stream=false`、`response_format=json_object`；user 消息是"被关键词规则命中的词 + 用户原文"（`buildPromptRiskJudgeUserMessage`）。
+- 请求体：`temperature=0`、`stream=false`、`response_format=json_object`；user 消息是"被关键词规则命中的词 + 用户原文"（`buildPromptRiskJudgeUserMessage`）。端点返回 400 且响应提到 temperature 时，去掉该字段重试一次（Claude 5.6、Sonnet 5.5 不接受它，网关会直接拒绝）；两次共用同一超时，其他错误不重试。
 - 解析：`parsePromptRiskJudgeContent` 截取首个 `{` 到末个 `}`，容忍代码块包裹；`risk` 不是 none/low/high 判为错误。
 - 出站保护：`validatePromptRiskJudgeBaseURL` 走 `urlvalidator`，`security.url_allowlist.enabled=true` 时要求 HTTPS 且主机在 `upstream_hosts`；进程内并发上限 8（`acquirePromptRiskJudgeSlot`，满了不排队，直接按失败处理即 fail-open）；响应体上限 64 KiB；非 2xx、超时、解码失败都 fail-open。
 
@@ -338,7 +338,7 @@ cd ../frontend && pnpm run typecheck
 | `prompt_risk_test.go` | 误杀集/中/高分类、两个中风险不升级、observe 收敛、豁免封顶、去重、分数不溢出、`includesGroup`、`Validate`、`validateRaw` 拒非法枚举与放行空值、词边界、`prompt_risk_block` 计入 blocked |
 | `prompt_risk_input_test.go` | Codex 包裹剥离、工具输出不算用户意图、newest 只取最新一轮、full 扫全部 user turn、历史高危不复触发、同轮多 item |
 | `gemini_interactions_input_local_test.go` | Interactions 各种 `input` 形态的 newest/full 抽取、经 `Check` 的真实拦截、工具结果不触发、拦截 scope、日志摘要 12000 字且不脱敏 |
-| `prompt_risk_judge_test.go` | payload/解析、normalize、`validateRaw`、成功/非 2xx/超时/坏 JSON/超大响应/并发满均 fail-open、URL 白名单、融合降级与保持拦截、豁免短路、context 标记、回环头发送与入站跳过、judge 关闭时忽略回环头、key 掩码与沿用 |
+| `prompt_risk_judge_test.go` | payload/解析、normalize、`validateRaw`、成功/非 2xx/超时/坏 JSON/超大响应/并发满均 fail-open、temperature 被拒后去掉重试、URL 白名单、融合降级与保持拦截、豁免短路、context 标记、回环头发送与入站跳过、judge 关闭时忽略回环头、key 掩码与沿用 |
 | `content_moderation_runtime_cache_test.go`、`content_moderation_merge_contract_test.go` | 快照缓存、保存后立即生效、刷新失败保留旧快照与退避、白名单跨更新保留、排除账户先于 prompt-risk（`TestExcludedAccountAlsoExemptsPromptRisk`） |
 | `repository/content_moderation_repo_test.go` | `TestBuildContentModerationLogWhere_PassExcludesObserve` |
 | `handler/content_moderation_helper_test.go`、`security_audit_helper_test.go` | 回环头复制进审核输入 |

@@ -1,5 +1,9 @@
 # 运维, 配置与验证基线
 
+## 上游同步 0.2.32
+
+`security.url_allowlist.upstream_hosts` 默认新增 `api.minimax.cn`，用于 MiniMax 国内站新版 M Plan 额度查询。启用白名单并自行覆盖列表的环境需核对该域名。默认 `security.url_allowlist.enabled=false` 未变，见 `backend/internal/config/config.go`、`deploy/config.example.yaml`。
+
 ## 上游同步 0.2.31
 
 - Unix 默认由 Supervisor 管理 Worker，继承监听 FD。新版服务单元用 `SIGUSR2` 触发 reload，`SUB2API_NO_SUPERVISOR=1` 可回退单进程。先核对实际单元及主进程，再决定能否 reload。旧 Worker 内存中的视频文件不会迁到新进程。

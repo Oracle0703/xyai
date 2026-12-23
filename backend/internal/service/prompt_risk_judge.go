@@ -197,10 +197,6 @@ func (s *ContentModerationService) runPromptRiskJudge(ctx context.Context, cfg *
 	}
 	userMessage := buildPromptRiskJudgeUserMessage(text, reasons)
 	payload := buildPromptRiskJudgePayload(j.Model, systemPrompt, userMessage)
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return &promptRiskJudgeResult{LatencyMS: latency(), Err: fmt.Errorf("prompt risk judge: marshal: %w", err)}
-	}
 
 	timeout := time.Duration(j.TimeoutMS) * time.Millisecond
 	if timeout <= 0 {
@@ -209,14 +205,6 @@ func (s *ContentModerationService) runPromptRiskJudge(ctx context.Context, cfg *
 	// 注入防递归标记:judge 的回环请求若同进程再入 Check 会被 evaluatePromptRiskStage 短路。
 	reqCtx, cancel := context.WithTimeout(withPromptRiskJudgeInFlight(ctx), timeout)
 	defer cancel()
-
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(raw))
-	if err != nil {
-		return &promptRiskJudgeResult{LatencyMS: latency(), Err: fmt.Errorf("prompt risk judge: new request: %w", err)}
-	}
-	req.Header.Set("Authorization", "Bearer "+j.APIKey)
-	req.Header.Set("Content-Type", "application/json")
-	setPromptRiskJudgeRequestHeader(req.Header, j.APIKey, raw)
 
 	release, ok := s.acquirePromptRiskJudgeSlot()
 	if !ok {
@@ -228,9 +216,22 @@ func (s *ContentModerationService) runPromptRiskJudge(ctx context.Context, cfg *
 	if s != nil && s.httpClient != nil {
 		client = s.httpClient
 	}
-	resp, err := client.Do(req)
+	resp, err := sendPromptRiskJudgeRequest(reqCtx, client, endpoint, j.APIKey, payload)
 	if err != nil {
-		return &promptRiskJudgeResult{LatencyMS: latency(), Err: fmt.Errorf("prompt risk judge: do request: %w", err)}
+		return &promptRiskJudgeResult{LatencyMS: latency(), Err: err}
+	}
+	if resp.StatusCode == http.StatusBadRequest {
+		// 部分模型(如 Claude 5.6)不接受 temperature,本网关或上游会返回 400。去掉后重试一次,
+		// 否则 judge 每次都失败,fail-open 会放行全部待复核的命中。模型名可能是别名,只能看响应判断。
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		_ = resp.Body.Close()
+		resp.Body = io.NopCloser(bytes.NewReader(detail))
+		if strings.Contains(strings.ToLower(string(detail)), "temperature") {
+			delete(payload, "temperature")
+			if resp, err = sendPromptRiskJudgeRequest(reqCtx, client, endpoint, j.APIKey, payload); err != nil {
+				return &promptRiskJudgeResult{LatencyMS: latency(), Err: err}
+			}
+		}
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -258,6 +259,27 @@ func (s *ContentModerationService) runPromptRiskJudge(ctx context.Context, cfg *
 	}
 	return &promptRiskJudgeResult{Risk: risk, Reason: reason, LatencyMS: latency()}
 }
+
+// sendPromptRiskJudgeRequest 发送一次 judge 请求。内部标记头绑定请求体,每次发送都要重新计算。
+func sendPromptRiskJudgeRequest(ctx context.Context, client *http.Client, endpoint, apiKey string, payload map[string]any) (*http.Response, error) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("prompt risk judge: marshal: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
+	if err != nil {
+		return nil, fmt.Errorf("prompt risk judge: new request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	req.Header.Set("Content-Type", "application/json")
+	setPromptRiskJudgeRequestHeader(req.Header, apiKey, raw)
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("prompt risk judge: do request: %w", err)
+	}
+	return resp, nil
+}
+
 func (s *ContentModerationService) validatePromptRiskJudgeBaseURL(raw string) (string, error) {
 	if s != nil && s.cfg != nil {
 		allowlist := s.cfg.Security.URLAllowlist

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 // ---- 纯函数 ----
@@ -279,6 +281,61 @@ func TestRunPromptRiskJudge_Non2xxFailOpen(t *testing.T) {
 	res := svc.runPromptRiskJudge(context.Background(), &cfg, "x", nil)
 	require.Error(t, res.Err)
 	require.Empty(t, res.Risk)
+}
+
+// 网关对 Claude 5.6 等型号拒绝 temperature。judge 须去掉该字段重试一次,不能因此放行;其他 400 不重试。
+func TestRunPromptRiskJudge_RetriesWithoutRejectedTemperature(t *testing.T) {
+	for _, tc := range []struct {
+		model     string
+		wantCalls int
+		wantErr   bool
+	}{
+		{model: "claude-opus-5-6", wantCalls: 2},
+		{model: "claude-sonnet-5-6", wantCalls: 2},
+		{model: "claude-sonnet-5-5", wantCalls: 2},
+		{model: "claude-opus-4-8", wantCalls: 1},
+		{model: "bad-request", wantCalls: 1, wantErr: true},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			var bodies []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				bodies = append(bodies, string(body))
+				if !IsPromptRiskJudgeRequestHeader(r.Header.Get(PromptRiskJudgeHeaderName), "sk", body) {
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				err := validateClaude55Request(body, tc.model)
+				if tc.model == "bad-request" {
+					err = errors.New("model not found")
+				}
+				if err != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(err.Error()))
+					return
+				}
+				_, _ = w.Write([]byte(judgeChatResponse(`{"risk":"high"}`)))
+			}))
+			defer server.Close()
+
+			cfg := DefaultPromptRiskConfig()
+			cfg.Judge = PromptRiskJudgeConfig{Enabled: true, BaseURL: server.URL, Model: tc.model, APIKey: "sk", TimeoutMS: 4000}
+			cfg.normalize()
+
+			res := newJudgeService(t).runPromptRiskJudge(context.Background(), &cfg, "x", nil)
+			require.Len(t, bodies, tc.wantCalls)
+			require.True(t, gjson.Get(bodies[0], "temperature").Exists())
+			if tc.wantErr {
+				require.ErrorContains(t, res.Err, "status 400: model not found")
+				return
+			}
+			require.NoError(t, res.Err)
+			require.Equal(t, PromptRiskJudgeRiskHigh, res.Risk)
+			if tc.wantCalls == 2 {
+				require.False(t, gjson.Get(bodies[1], "temperature").Exists())
+			}
+		})
+	}
 }
 
 func TestRunPromptRiskJudge_TimeoutFailOpen(t *testing.T) {

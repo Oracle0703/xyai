@@ -1,5 +1,9 @@
 # 安全与可靠性基线
 
+## 上游同步 0.2.32
+
+`backend/internal/handler/no_account_error.go` 仅对 Composite 组无可用账号的 503 应用关键词 `composite_no_available_accounts` 规则。跨平台池按候选平台匹配，按规则优先级选择；未命中保留原响应。要改状态码或文案需关闭对应透传。原始 404 模型不可用及 429 限流不走该分支。
+
 ## 上游同步 0.2.31
 
 - 风控日志保留原文是本地定制：`content_moderation_redact.go` 的 `contentModerationRedactSecrets=false` 关闭脱敏，上游规则留在 `applyContentModerationSecretRedaction` 备用。普通审核（命中与否）和 Prompt Risk 的摘要都是 12000 字（`maxModerationInputExcerptRunes`），cyber、Claude Safeguard、OpenAI 与图片安全事件沿用上游 4000 字。日志里可能有用户贴入的密钥，查看权限和数据库备份按敏感数据管理。

@@ -1,5 +1,9 @@
 # 数据与领域基线
 
+## 上游同步 0.2.32
+
+`backend/internal/service/billing_service.go` 的兜底价按美元/百万 token 计算。Kimi K2.7 Code 输入/输出从家族价 0.56/2.24 改为 0.95/4.00，K3 缓存写入 5 分钟 3、1 小时 6，K2.6 缓存读取 0.16，GLM-4.6V-Flash 免费（不含 FlashX）。`kimi-for-coding-highspeed` 与 `kimi-k2.7-code-highspeed` 均为 1.90/8.00，`minimax-m4-highspeed` 首次有兜底价 1.60/6.20，GLM-4.5V/4.6V/4.6V-FlashX 下调，新旧价见[合并审核](../../docs/upstream-sync/2026-12-22-v0.2.32/review.md)。Claude Opus 5.6 Fast 倍率为 2。核账时先确认实际命中的价卡。
+
 ## 上游同步 0.2.31
 
 - `backend/migrations/253_group_image_price_8k.sql` 增加可空 `groups.image_price_8k DECIMAL(20,8)`。Gemini Nano Banana 3 支持 8K 图片定价。按 token 结算且启用独立生图倍率时，仅图片 token 走该倍率，文本与缓存仍按基础倍率。GLM-5.4、GLM-5.3-FlashX 兜底价上调。

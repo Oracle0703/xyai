@@ -217,7 +217,7 @@
 - **账号**: `usage_logs.account_id`, 即最终服务账号; 不覆盖请求内部的 failover 链。
 - **实际发送模型**: `upstream_model` 非空就用它, 否则用 `usage_logs.model`, 即 `COALESCE(NULLIF(TRIM(upstream_model), ''), model)`, 与现有用量报表的读取口径一致。
   - 依据: 写账单时调用 `upstreamSentModel(result.Model, result.UpstreamModel)`(Anthropic 与 OpenAI 两处), `result.Model` 存入 `usage_logs.model`。
-  - 各平台路径已核对(11.1): 多数路径 `upstream_model` 总是写入映射后的模型; 只有 OpenAI 透传与 WS v2 透传在"未映射"时为空, 此时发送模型就是 `model`。
+  - 各平台路径已核对(11.1): 多数路径 `upstream_model` 总是写入映射后的模型; 只有 WS v2 透传在"未映射"时为空, 此时发送模型就是 `model`。OpenAI HTTP 透传在 0.2.32 之前同样为空, 之后总是写入实际发送模型, 所以不能用 `upstream_model` 是否为空判断有没有映射。
 - `requested_model` 是渠道映射前的客户端模型, 只用于展示。`upstream_response_model` 只作观测维度。
 - NULL 与 NULL 不相等。
 

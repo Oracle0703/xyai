@@ -1,5 +1,10 @@
 # 前端知识基线
 
+## 上游同步 0.2.32
+
+- 管理端 `UsageView.vue` 把 `total_is_lower_bound` 传给 Pagination。预读分页时总数只是下界，后续精确响应缺字段时清除下界标记。
+- `frontend/src/stores/auth.ts` 用会话版本和已应用的请求序号防止旧用户信息覆盖新余额。登录、恢复、退出切换会话，令牌轮换保留会话。账号连通性测试须检查文本输出与终态。
+
 ## 上游同步 0.2.31
 
 `frontend/src/components/layout/AppSidebar.vue` 通过 channelNavItems 统一渠道入口可见性，GPT 额度入口仍由 flagGPTQuota 控制。`frontend/src/views/admin/RiskControlView.vue` 同时区分 Prompt Risk 观察、阻断与上游 OpenAI 安全拒绝、Claude Safeguard。OpenAI API Key 视频中继需在账号显式启用。

@@ -1,5 +1,9 @@
 # Sub2API llm-wiki 基线
 
+## 上游同步 0.2.32
+
+Claude 5.6、组合分组选号失败响应与 OpenAI 透传见 [backend](backend.md)，兜底价格变化见 [计费](data-and-domain.md)，MiniMax 国内站见 [ops](ops.md)，错误规则范围见 [security](security-and-reliability.md)，用量分页与登录会话见 [frontend](frontend.md)。[合并审核](../../docs/upstream-sync/2026-12-22-v0.2.32/review.md)
+
 ## 上游同步 0.2.31
 
 Unix 热重载及生图结果有效期见 [ops](ops.md)，Gemini Interactions、视频中继与错误码见 [backend](backend.md)，风控日志原文与摘要长度见 [security](security-and-reliability.md)，8K 与倍率变化见 [计费](data-and-domain.md)，管理界面见 [frontend](frontend.md)。[合并审核](../../docs/upstream-sync/2026-12-21-v0.2.31/review.md)

@@ -2488,3 +2488,11 @@ git log --oneline d515c3045ce8..eb2b8632ded6
 - 2026-12-22 复核修正（未提交）：上一条中“采用上游脱敏”改为保留本地原文日志与 12000 字摘要，上游规则备用。`/v1beta/interactions` 补齐归档、请求拦截与 Prompt Risk 接入，初次合并时三者实际未生效。`tools/netprobe` 采集器改为识别 Supervisor 的 Worker。service、handler、server 的 Go unit 与默认测试、vet、Linux 构建、探针与发布工具测试通过，上游审核漏读 `user_input` 只登记不修。见[审核记录](2026-12-21-v0.2.31/review.md)。
 
 - 2026-12-22 补记：v0.2.31 合并提交 `0a4540dfe42fbe31e07758ebca914d7d66b28371`，已含上述复核修正，双方父提交与本节基线、上游 SHA 一致。
+
+## 2026-12-22 同步 v0.2.32
+
+- 从 main@00df3ef582b9f89d49ea79adbae68330f9e98681 创建 `feature/hy/10252_merge_sub2api_232`，合入 Wei-Shaw/sub2api main@998890b2d8841464191cea06a297b27d39adb2f6。合并提交待审核后创建。
+- 唯一冲突 `backend/internal/service/openai_gateway_passthrough.go`，保留 Astra 压缩重试强度重算，按上游每轮记录实际模型，去掉已失效的提前赋值。未另修上游问题。
+- Go 三套、隔离数据库补测、前端全量、构建和健康检查通过。跳过范围、复跑、Windows 全量 lint 和 tidy 既有差异见[审核记录](2026-12-22-v0.2.32/review.md)。
+
+- 2026-12-23 复核修正（未提交）：上游对 Claude 5.6 拒绝 temperature，使本地 Prompt Risk 语义复核恒定失败并放行，改为去掉该字段重试一次。补齐审核记录和 wiki 漏列的兜底价变化，更正 Token Analysis 文档中透传 `upstream_model` 的说明。非透传压缩换模的响应模型误判属上游问题，只登记不修。见[审核记录](2026-12-22-v0.2.32/review.md)。
