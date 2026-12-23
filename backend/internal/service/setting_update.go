@@ -97,6 +97,8 @@ func (s *SettingService) refreshCachedSettingsAfterWrite(ctx context.Context, se
 		// expiring the gateway snapshot makes the next request read storage, and a
 		// failing read there falls back with opt-in rewrites switched off.
 		invalidateGatewayForwardingSettings()
+		// A payload never omits this field, so settings holds the stored level.
+		s.storeOpenAIAstraReasoningEffort(settings.OpenAIAstraReasoningEffort)
 		return
 	}
 	s.refreshCachedSettings(stored)

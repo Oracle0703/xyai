@@ -211,7 +211,7 @@ OpenAI 账号创建和编辑弹窗及 `frontend/src/views/admin/ChannelsView.vue
 
 ## 0.1.185 合并增量
 
-- `UseKeyModal.vue` 通过当前 API Key 请求 Codex routed catalog，可下载 `codex-models.json` 并在 `config.toml` 写入 `model_catalog_json`。Unix 默认使用 `~/.codex/codex-models.json`，Windows 使用 `%userprofile%\.codex\codex-models.json`；界面不能从未鉴权的公共模型列表猜测 catalog。
+- `UseKeyModal.vue` 通过当前 API Key 请求 Codex routed catalog，可下载 `codex-models.json` 并在 `config.toml` 写入 `model_catalog_json`。Unix 默认使用 `~/.codex/codex-models.json`，Windows 使用 `%userprofile%\.codex\codex-models.json`；界面不能从未鉴权的公共模型列表猜测 catalog。获取目录后也不写 `model_reasoning_effort`（本地去掉了上游的这一行）：Codex 会把它当作用户明确选择，之后不再跟随目录默认档位。
 - 用量界面优先展示客户端请求的 reasoning effort；管理表格可同时展示策略/模型映射后的 `upstream_reasoning_effort`，普通用户响应不暴露该字段。用户与管理视图都支持 `native_compaction_v2` 三态过滤，并将该维度传入列表、统计、模型分布和 snapshot 请求。
 - `UserAllowedGroupsModal.vue` 的公开分组默认仅展示为可用；开启 `restrict_public_groups` 后才允许逐项选择，保存时将选中的公开分组与专属分组一起写入 `allowed_groups`。关闭限制时公开分组恢复全选展示，且不作为额外授权提交。
 - 兑换码到期时间按用户本地时区严格解析 `datetime-local`，编辑、复制和展示必须共用 `formatDateTimeLocalInput` 口径，不能将无时区字符串当 UTC 再二次偏移。

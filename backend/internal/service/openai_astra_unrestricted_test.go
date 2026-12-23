@@ -57,7 +57,9 @@ func TestAstraGroupLevelRule(t *testing.T) {
 }
 
 // An unrestricted group must be indistinguishable from the switched-off rule,
-// while a sibling group on the same instance stays limited.
+// while a sibling group on the same instance stays limited. The one exception is
+// a level chosen only by model suffix: it is sent as an explicit effort, because
+// usage and billing already count it.
 func TestAstraUnrestrictedGroupHTTP(t *testing.T) {
 	const (
 		responses = "/v1/responses"
@@ -117,29 +119,45 @@ func TestAstraUnrestrictedGroupHTTP(t *testing.T) {
 		viaChat, passthrough bool
 		model, fields        string
 		open, limited        string
+		suffix               bool
 	}{
-		{"responses max", responses, false, false, astraEffortModel, `"input":"hi","reasoning":{"effort":"max"}`, "max", "medium"},
-		{"responses high", responses, false, false, astraEffortModel, `"input":"hi","reasoning":{"effort":"high"}`, "high", "medium"},
-		{"responses low", responses, false, false, astraEffortModel, `"input":"hi","reasoning":{"effort":"low"}`, "low", "low"},
-		{"responses missing", responses, false, false, astraEffortModel, `"input":"hi"`, "", "medium"},
-		{"responses update", responses, false, false, astraEffortModel, `"input":[{"type":"configuration_update","reasoning":{"effort":"xhigh"}}],"reasoning":{"effort":"xhigh"}`, "xhigh", "medium"},
-		{"responses suffix", responses, false, false, astraEffortModel + "-max", `"input":"hi"`, "", "medium"},
-		{"responses spelling", responses, false, false, "openai/gpt_6.3_astra", `"input":"hi","reasoning":{"effort":"max"}`, "max", "medium"},
-		{"passthrough xhigh", responses, false, true, astraEffortModel, `"input":"hi","reasoning":{"effort":"xhigh"}`, "xhigh", "medium"},
-		{"responses to chat", responses, true, false, astraEffortModel, `"input":"hi","reasoning":{"effort":"high"}`, "high", "medium"},
-		{"chat max", chat, true, false, astraEffortModel, prompt + `,"reasoning_effort":"max"`, "max", "medium"},
-		{"chat to responses", chat, false, false, astraEffortModel, prompt + `,"reasoning_effort":"xhigh"`, "xhigh", "medium"},
-		{"messages max", messages, false, false, astraEffortModel, prompt + `,"max_tokens":64,"output_config":{"effort":"max"}`, "max", "medium"},
-		{"messages to chat", messages, true, false, astraEffortModel, prompt + `,"max_tokens":64,"output_config":{"effort":"high"}`, "high", "medium"},
+		{"responses max", responses, false, false, astraEffortModel, `"input":"hi","reasoning":{"effort":"max"}`, "max", "medium", false},
+		{"responses high", responses, false, false, astraEffortModel, `"input":"hi","reasoning":{"effort":"high"}`, "high", "medium", false},
+		{"responses low", responses, false, false, astraEffortModel, `"input":"hi","reasoning":{"effort":"low"}`, "low", "low", false},
+		{"responses missing", responses, false, false, astraEffortModel, `"input":"hi"`, "", "medium", false},
+		{"responses update", responses, false, false, astraEffortModel, `"input":[{"type":"configuration_update","reasoning":{"effort":"xhigh"}}],"reasoning":{"effort":"xhigh"}`, "xhigh", "medium", false},
+		{"responses spelling", responses, false, false, "openai/gpt_6.3_astra", `"input":"hi","reasoning":{"effort":"max"}`, "max", "medium", false},
+		{"passthrough xhigh", responses, false, true, astraEffortModel, `"input":"hi","reasoning":{"effort":"xhigh"}`, "xhigh", "medium", false},
+		{"responses to chat", responses, true, false, astraEffortModel, `"input":"hi","reasoning":{"effort":"high"}`, "high", "medium", false},
+		{"chat max", chat, true, false, astraEffortModel, prompt + `,"reasoning_effort":"max"`, "max", "medium", false},
+		{"chat to responses", chat, false, false, astraEffortModel, prompt + `,"reasoning_effort":"xhigh"`, "xhigh", "medium", false},
+		{"messages max", messages, false, false, astraEffortModel, prompt + `,"max_tokens":64,"output_config":{"effort":"max"}`, "max", "medium", false},
+		{"messages to chat", messages, true, false, astraEffortModel, prompt + `,"max_tokens":64,"output_config":{"effort":"high"}`, "high", "medium", false},
+		{"suffix", responses, false, false, astraEffortModel + "-max", `"input":"hi"`, "max", "medium", true},
+		{"suffix high", responses, false, false, "openai/gpt_6.3_astra-high", `"input":"hi"`, "high", "medium", true},
+		{"suffix low", responses, false, false, astraEffortModel + "-low", `"input":"hi"`, "low", "low", true},
+		{"suffix passthrough", responses, false, true, astraEffortModel + "-max", `"input":"hi"`, "max", "medium", true},
+		{"suffix responses to chat", responses, true, false, astraEffortModel + "-max", `"input":"hi"`, "max", "medium", true},
+		{"suffix chat", chat, true, false, astraEffortModel + "-xhigh", prompt, "xhigh", "medium", true},
+		{"suffix chat to responses", chat, false, false, astraEffortModel + "-max", prompt, "max", "medium", true},
+		{"suffix messages", messages, false, false, astraEffortModel + "-max", prompt + `,"max_tokens":64`, "max", "medium", true},
+		{"suffix messages to chat", messages, true, false, astraEffortModel + "-max", prompt + `,"max_tokens":64`, "max", "medium", true},
+		{"field beats suffix", responses, false, false, astraEffortModel + "-max", `"input":"hi","reasoning":{"effort":"low"}`, "low", "low", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := send(t, open, tc.in, tc.viaChat, tc.passthrough, tc.model, tc.fields)
 			require.Empty(t, got.err)
 			require.Equal(t, tc.open, got.effort)
-			require.NoError(t, os.WriteFile(marker, nil, 0600))
-			off := send(t, limited, tc.in, tc.viaChat, tc.passthrough, tc.model, tc.fields)
-			require.NoError(t, os.Remove(marker))
-			require.Equal(t, off, got)
+			if tc.suffix {
+				require.Equal(t, astraEffortModel, got.model)
+				require.Equal(t, tc.open, got.usage)
+				require.Equal(t, tc.open, got.requested)
+			} else {
+				require.NoError(t, os.WriteFile(marker, nil, 0600))
+				off := send(t, limited, tc.in, tc.viaChat, tc.passthrough, tc.model, tc.fields)
+				require.NoError(t, os.Remove(marker))
+				require.Equal(t, off, got)
+			}
 			got = send(t, limited, tc.in, tc.viaChat, tc.passthrough, tc.model, tc.fields)
 			require.Empty(t, got.err)
 			require.Equal(t, tc.limited, got.effort)
@@ -150,6 +168,14 @@ func TestAstraUnrestrictedGroupHTTP(t *testing.T) {
 	// The group's own ceiling still wins over the opt-out.
 	capped := send(t, astraTestGroup(3, "high", astraOptOutRule), messages, false, false, astraEffortModel, prompt+`,"max_tokens":64,"output_config":{"effort":"max"}`)
 	require.Equal(t, "high", capped.effort)
+	capped = send(t, astraTestGroup(3, "high", astraOptOutRule), responses, false, false, astraEffortModel+"-max", `"input":"hi"`)
+	require.Equal(t, "high", capped.effort)
+	require.Equal(t, "high", capped.usage)
+	require.Equal(t, "max", capped.requested)
+	// Neither suffix names a level that Astra can run.
+	for _, suffix := range []string{"-none", "-minimal"} {
+		require.False(t, astraSuffixOnly(astraEffortModel+suffix, []byte(`{"input":"hi"}`)), suffix)
+	}
 }
 
 // A failover may move the same request to another group. Neither the opt-out
@@ -168,20 +194,28 @@ func TestAstraUnrestrictedDoesNotFollowGroupSwitch(t *testing.T) {
 	}
 	c := &gin.Context{}
 	hooks := &OpenAIWSIngressHooks{ReasoningEffortMappings: []ReasoningEffortMapping{astraOptOutRule}}
-	require.False(t, beginAstraWSTurn(c, hooks, astraEffortModel, true))
-	require.True(t, beginAstraWSTurn(c, &OpenAIWSIngressHooks{}, astraEffortModel, true))
-	require.False(t, beginAstraWSTurn(c, hooks, astraEffortModel, true))
+	require.False(t, beginAstraWSTurn(c, hooks, astraEffortModel, nil, true))
+	require.True(t, beginAstraWSTurn(c, &OpenAIWSIngressHooks{}, astraEffortModel, nil, true))
+	require.False(t, beginAstraWSTurn(c, hooks, astraEffortModel, nil, true))
 }
 
 func TestAstraUnrestrictedGroupWS(t *testing.T) {
 	const model = astraEffortModel
+	open := func(t *testing.T, hooks *OpenAIWSIngressHooks) {
+		t.Setenv(astraDisableFileEnv, filepath.Join(t.TempDir(), "absent"))
+		hooks.ReasoningEffortMappings = []ReasoningEffortMapping{astraOptOutRule}
+	}
 	runAstraWSSession(t, []astraWSTurn{
 		{`{"type":"response.create","model":"gpt-6.3-astra","reasoning":{"effort":"max"},"input":"first"}`, model, "max", "max"},
 		{`{"type":"response.create","reasoning":{"effort":"xhigh"},"input":"inherited"}`, model, "xhigh", "xhigh"},
 		{`{"type":"response.create","reasoning":{"effort":"low"},"input":"low"}`, model, "low", "low"},
+		{`{"type":"response.create","model":"gpt-6.3-astra","input":"no choice"}`, model, "", ""},
 		{`{"type":"response.create","model":"gpt-6.2-astra","reasoning":{"effort":"max"},"input":"other model"}`, "gpt-6.2-astra", "max", "max"},
-	}, func(t *testing.T, hooks *OpenAIWSIngressHooks) {
-		t.Setenv(astraDisableFileEnv, filepath.Join(t.TempDir(), "absent"))
-		hooks.ReasoningEffortMappings = []ReasoningEffortMapping{astraOptOutRule}
-	}, nil)
+	}, open, nil)
+	// A level chosen only by suffix is sent as an explicit effort.
+	runAstraWSSession(t, []astraWSTurn{
+		{`{"type":"response.create","model":"gpt-6.3-astra-max","input":"suffix"}`, model, "max", "max"},
+		{`{"type":"response.create","input":"inherited suffix"}`, model, "max", "max"},
+		{`{"type":"response.create","model":"gpt-6.3-astra-xhigh","input":"other suffix"}`, model, "xhigh", "xhigh"},
+	}, open, nil)
 }

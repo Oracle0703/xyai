@@ -750,7 +750,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	if initialRequestModel == "" {
 		initialRequestModel = openAIWSPassthroughRequestModelForFrame(firstClientMessage)
 	}
-	firstAstraEnabled := beginAstraWSTurn(c, hooks, initialRequestModel, true)
+	firstAstraEnabled := beginAstraWSTurn(c, hooks, initialRequestModel, firstClientMessage, true)
 	if hooks != nil && hooks.MapRequestModel != nil {
 		mappedModel, mapErr := hooks.MapRequestModel(1, initialRequestModel)
 		if mapErr != nil {
@@ -1082,7 +1082,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 				}
 				originalResponseCreate = payload
 				requestModelForThisFrame = firstNonEmpty(usageMeta.requestModelForFrame(payload), capturedSessionModel)
-				astraEnabled = beginAstraWSTurn(c, hooks, requestModelForThisFrame, false)
+				astraEnabled = beginAstraWSTurn(c, hooks, requestModelForThisFrame, payload, false)
 				var inheritedModel string
 				if astraEnabled {
 					inheritedModel = usageMeta.sessionRequestModel

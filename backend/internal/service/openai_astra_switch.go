@@ -75,7 +75,7 @@ func (s *OpenAIGatewayService) beginAstraHTTPAttempt(ctx context.Context, body [
 		return ctx
 	}
 	ctx = withAstraHTTPSwitch(ctx, model)
-	if astraUnrestricted(openAIHTTPReasoningPolicy(ctx, true).mappings) {
+	if astraUnrestricted(openAIHTTPReasoningPolicy(ctx, true).mappings) && !astraSuffixOnly(model, body) {
 		return context.WithValue(ctx, astraHTTPSwitchKey{}, false)
 	}
 	return context.WithValue(ctx, astraDefaultEffortKey{}, s.astraDefaultEffort(ctx))
@@ -117,6 +117,19 @@ func astraGroupLevel(mappings []ReasoningEffortMapping) string {
 
 func astraUnrestricted(mappings []ReasoningEffortMapping) bool {
 	return astraGroupLevel(mappings) == "max"
+}
+
+// The upstream never reads a level from the model name, while usage and billing
+// do. When a suffix is the only choice, an unrestricted group therefore keeps
+// the rule for that attempt: its level is max, so the suffix is sent unchanged
+// as an explicit effort. A -none or -minimal suffix has no level to send.
+func astraSuffixOnly(model string, body []byte) bool {
+	suffix, _ := astraModelChoice(model)
+	if suffix == "" || astraClientEffort(body, "reasoning.effort", "") != "" {
+		return false
+	}
+	_, ok := NormalizeOpenAIAstraReasoningEffort(suffix)
+	return ok
 }
 
 // The group's own level is independent of the instance-wide one.

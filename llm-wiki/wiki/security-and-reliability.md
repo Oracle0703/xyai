@@ -18,7 +18,7 @@
 
 - [Astra 紧急开关](ops.md#astra-紧急回退) 仅检查运维控制的本机绝对路径，不读取文件内容，不接受请求头或请求体指定路径。关闭只停用本地定制，原有分组拒绝与准入继续生效。部署和回退须校验 systemd 账号、运行与磁盘程序、可信候选和旧版备份的 SHA-256。健康检查不等同于真实网关验收。
 
-- `gpt-6.3-astra` 的本地档位规则仅作用于原始公开名与实际模型均命中的 OpenAI 请求。Messages 在注入前检查原始与切组后的声明，其他协议字段不得掩盖拒绝。主名、等价名和强度后缀均受精确拒绝约束，WS 续轮按会话继承。未指定档位或 none、minimal 遇更低的分组上限时，即使策略为 deny 也取上限，全局档位上调不会造成新的拒绝。本地策略拒绝不计入所选账号的健康与调度错误率，避免被拒请求拖累正常账号。明确超限按原分组处理，minimal 上限无法满足模型最低档位时本地拒绝，不向上游发无效等级。管理员可设[全局档位与分组档位](../../docs/features/openai-astra-reasoning-effort-design-cn.md#全局档位与分组档位)，变更记入设置审计。映射不约束网关补的档位，要硬性限制 Astra 须把分组上限设到想要的档位（上限对组内全部型号生效）或配分组档位，调高全局档位前按[上线与调档前检查](../../docs/features/openai-astra-reasoning-effort-design-cn.md#上线与调档前检查)核对。分组设为不限制后，上限和拒绝只检查档位字段，不检查模型后缀。详见 [Astra 强度规则](../../docs/features/openai-astra-reasoning-effort-design-cn.md)。
+- `gpt-6.3-astra` 的本地档位规则仅作用于原始公开名与实际模型均命中的 OpenAI 请求。Messages 在注入前检查原始与切组后的声明，其他协议字段不得掩盖拒绝。主名、等价名和强度后缀均受精确拒绝约束，WS 续轮按会话继承。未指定档位或 none、minimal 遇更低的分组上限时，即使策略为 deny 也取上限，全局档位上调不会造成新的拒绝。本地策略拒绝不计入所选账号的健康与调度错误率，避免被拒请求拖累正常账号。明确超限按原分组处理，minimal 上限无法满足模型最低档位时本地拒绝，不向上游发无效等级。管理员可设[全局档位与分组档位](../../docs/features/openai-astra-reasoning-effort-design-cn.md#全局档位与分组档位)，变更记入设置审计。映射不约束网关补的档位，要硬性限制 Astra 须把分组上限设到想要的档位（上限对组内全部型号生效）或配分组档位，调高全局档位前按[上线与调档前检查](../../docs/features/openai-astra-reasoning-effort-design-cn.md#上线与调档前检查)核对。分组设为不限制后，用档位字段或 low 至 max 模型后缀选的档位仍受上限和拒绝规则约束。详见 [Astra 强度规则](../../docs/features/openai-astra-reasoning-effort-design-cn.md)。
 
 - `Account.modelRateLimitKeysForRequest` 在有模型限流记录时同时检查原映射键和实际转发模型的规范键，避免别名绕过冷却。图片生成仍有独立限流键。
 - `openAIWSReasoningEffortPolicyForAccount` 在 Composite 池选中 OpenAI 账号后传入分组策略。WS 透传首帧和后续 `response.create` 都检查持久推理上限，拒绝时以策略错误关闭。HTTP 转发也按解析后的模型复核，避免仅检查客户端别名。

@@ -66,9 +66,9 @@ func newOpenAIWSDownstreamWriteContext(controlCtx context.Context, hooks *OpenAI
 // A scheduler retry re-enters with the same Gin context and the current
 // response.create as its first frame. Only a new client turn reads the switch.
 // The group opt-out is not cached: hooks are rebuilt for each selected account.
-func beginAstraWSTurn(c *gin.Context, hooks *OpenAIWSIngressHooks, clientModel string, first bool) bool {
+func beginAstraWSTurn(c *gin.Context, hooks *OpenAIWSIngressHooks, clientModel string, payload []byte, first bool) bool {
 	const key = "openai_ws_astra_turn_enabled"
-	restricted := hooks == nil || !astraUnrestricted(hooks.ReasoningEffortMappings)
+	restricted := hooks == nil || !astraUnrestricted(hooks.ReasoningEffortMappings) || astraSuffixOnly(clientModel, payload)
 	if first && c != nil {
 		if cached, ok := c.Get(key); ok {
 			return cached == true && restricted
@@ -327,7 +327,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		originalModel := strings.TrimSpace(values[1].String())
 		requestedReasoningEffort := CanonicalRequestedReasoningEffort(normalized, originalModel)
 		normalized = s.applyOpenAIRequestLocale(ctx, c, account, normalized, "ws")
-		astraEnabled := beginAstraWSTurn(c, hooks, firstNonEmpty(originalModel, ingressSessionOriginalModel), turn == 1)
+		astraEnabled := beginAstraWSTurn(c, hooks, firstNonEmpty(originalModel, ingressSessionOriginalModel), normalized, turn == 1)
 		var inheritedModel string
 		if astraEnabled {
 			inheritedModel = ingressSessionOriginalModel

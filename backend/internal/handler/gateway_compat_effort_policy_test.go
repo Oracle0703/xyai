@@ -89,6 +89,13 @@ func TestAstraUnrestrictedGroupResponsesUsage(t *testing.T) {
 			require.Equal(t, tc.forwarded, *usage.ReasoningEffort)
 		})
 	}
+
+	// A level chosen by suffix must reach the upstream that it is billed for.
+	wire, usage := captureResponsesEffortUsage(t, model+"-max", `{"model":"gpt-6.3-astra-max","input":"hi"}`, "", optOut)
+	require.Equal(t, model, gjson.GetBytes(wire, "model").String())
+	require.Equal(t, "max", gjson.GetBytes(wire, "reasoning.effort").String())
+	require.NotNil(t, usage.ReasoningEffort)
+	require.Equal(t, "max", *usage.ReasoningEffort)
 }
 
 func captureResponsesEffortUsage(t *testing.T, model, body, ceiling string, mappings ...service.ReasoningEffortMapping) ([]byte, *service.UsageLog) {

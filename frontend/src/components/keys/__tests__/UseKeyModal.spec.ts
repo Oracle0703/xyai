@@ -1103,6 +1103,51 @@ describe('UseKeyModal', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  // Codex sends a configured level as the user's own choice, so copying the
+  // catalog default here would stop it from following later catalog changes.
+  it('never writes a reasoning level after the Codex catalog is fetched', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        models: [{
+          slug: 'gpt-6.1-sol',
+          default_reasoning_level: 'medium',
+          supported_reasoning_levels: [{ effort: 'low', description: '' }, { effort: 'medium', description: '' }]
+        }]
+      })
+    }))
+    const wrapper = mount(UseKeyModal, {
+      props: {
+        show: true,
+        apiKey: 'sk-openai-test',
+        baseUrl: 'https://example.com/v1',
+        platform: 'openai'
+      },
+      global: {
+        stubs: {
+          BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' },
+          Icon: { template: '<span />' }
+        }
+      }
+    })
+
+    await wrapper.get('[data-testid="codex-model-catalog-fetch"]').trigger('click')
+    await flushPromises()
+    for (const transport of ['keys.useKeyModal.cliTabs.codexCli', 'keys.useKeyModal.cliTabs.codexCliWs']) {
+      await wrapper.findAll('button').find((button) => button.text().trim() === transport)!.trigger('click')
+      for (const mode of ['remote', 'file']) {
+        await wrapper.get('[data-testid="codex-model-catalog-mode"]').setValue(mode)
+        const configToml = wrapper.findAll('pre code')
+          .map((code) => code.text())
+          .find((content) => content.includes('model_provider = "OpenAI"'))!
+        expect(configToml).toContain('model = "gpt-6.1-sol"')
+        expect(configToml).toContain(mode === 'file' ? 'model_catalog_json' : 'model_catalog_url')
+        expect(configToml).not.toContain('model_reasoning_effort')
+      }
+    }
+  })
+
   it.each([1024 * 1024 - 1, 1024 * 1024, 1024 * 1024 + 1])(
     'uses file mode only when the manifest exceeds the remote byte limit (%s bytes)',
     async (responseBytes) => {

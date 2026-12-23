@@ -276,12 +276,7 @@ import { useClipboard } from '@/composables/useClipboard'
 import { buildCodexModelCatalogUrl, fetchCodexModelsManifest } from '@/api/codex'
 import type { GroupPlatform } from '@/types'
 import { buildCodexApiKeyAuthConfig } from '@/utils/codexAuthConfig'
-import {
-  findCodexCatalogModel,
-  formatCodexReasoningEffortTomlLine,
-  parseCodexCatalogModels,
-  selectCodexConfigReasoningEffort
-} from '@/utils/codexCatalogConfig'
+import { parseCodexCatalogModels } from '@/utils/codexCatalogConfig'
 
 interface Props {
   show: boolean
@@ -712,12 +707,6 @@ function selectCodexCatalogModel(preferredModel: string): string {
   return codexCatalogModelSlugs.value[0] || preferredModel
 }
 
-function codexReasoningEffortTomlLine(modelSlug: string): string {
-  return formatCodexReasoningEffortTomlLine(
-    selectCodexConfigReasoningEffort(findCodexCatalogModel(codexModelManifestContent.value, modelSlug))
-  )
-}
-
 const escapeHtml = (value: string) => value
   .replace(/&/g, '&amp;')
   .replace(/</g, '&lt;')
@@ -1034,14 +1023,14 @@ function generateOpenAIFiles(baseUrl: string, apiKey: string): FileConfig[] {
   const configDir = isWindows ? '%userprofile%\\.codex' : '~/.codex'
 
   const model = selectCodexCatalogModel('gpt-6.1-sol')
-  const reasoningEffortLine = codexReasoningEffortTomlLine(model)
 
-  // config.toml content
+  // config.toml content. No model_reasoning_effort: Codex would treat it as the
+  // user's own choice and stop following the catalog default for every model.
   const configContent = `model_provider = "OpenAI"
 model = "${model}"
 review_model = "${model}"
 web_search = "live"
-${reasoningEffortLine}${codexLocalCatalogToml.value}
+${codexLocalCatalogToml.value}
 [sandbox_workspace_write]
 network_access = true
 
@@ -1379,14 +1368,13 @@ function generateOpenAIWsFiles(baseUrl: string, apiKey: string): FileConfig[] {
   const isWindows = activeTab.value === 'windows'
   const configDir = isWindows ? '%userprofile%\\.codex' : '~/.codex'
   const model = selectCodexCatalogModel('gpt-6.1-sol')
-  const reasoningEffortLine = codexReasoningEffortTomlLine(model)
 
   // config.toml content with WebSocket v2
   const configContent = `model_provider = "OpenAI"
 model = "${model}"
 review_model = "${model}"
 web_search = "live"
-${reasoningEffortLine}${codexLocalCatalogToml.value}
+${codexLocalCatalogToml.value}
 [sandbox_workspace_write]
 network_access = true
 

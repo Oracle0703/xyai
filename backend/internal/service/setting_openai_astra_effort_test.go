@@ -15,8 +15,16 @@ import (
 
 type failingAstraSettingRepo struct {
 	*gatewayTTLSettingRepo
-	err  error
-	hook func()
+	err       error
+	getAllErr error
+	hook      func()
+}
+
+func (r *failingAstraSettingRepo) GetAll(ctx context.Context) (map[string]string, error) {
+	if r.getAllErr != nil {
+		return nil, r.getAllErr
+	}
+	return r.gatewayTTLSettingRepo.GetAll(ctx)
 }
 
 func (r *failingAstraSettingRepo) GetValue(ctx context.Context, key string) (string, error) {
@@ -63,6 +71,16 @@ func TestAstraLevelSetting(t *testing.T) {
 	require.NoError(t, svc.UpdateSettings(t.Context(), settings))
 	require.Equal(t, "xhigh", repo.data[SettingKeyOpenAIAstraReasoningEffort])
 	require.Equal(t, "xhigh", svc.GetOpenAIAstraReasoningEffort(t.Context()))
+
+	// The write landed but reading it back failed: the old level must not stay.
+	repo.getAllErr = errors.New("db down")
+	settings.OpenAIAstraReasoningEffort = "low"
+	require.NoError(t, svc.UpdateSettingsOmitting(t.Context(), settings, OmittedSettingKeys{SettingKeySiteName: {}}))
+	require.Equal(t, "low", repo.data[SettingKeyOpenAIAstraReasoningEffort])
+	require.Equal(t, "low", svc.GetOpenAIAstraReasoningEffort(t.Context()))
+	repo.getAllErr = nil
+	settings.OpenAIAstraReasoningEffort = "xhigh"
+	require.NoError(t, svc.UpdateSettings(t.Context(), settings))
 
 	expire := func() {
 		cached := *svc.openAIAstraEffortCache.Load()

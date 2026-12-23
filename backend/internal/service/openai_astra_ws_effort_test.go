@@ -105,13 +105,13 @@ func TestAstraWSRetryKeepsTurnDecision(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "astra.disabled")
 	t.Setenv(astraDisableFileEnv, marker)
 	c := &gin.Context{}
-	require.True(t, beginAstraWSTurn(c, nil, astraEffortModel, true))
+	require.True(t, beginAstraWSTurn(c, nil, astraEffortModel, nil, true))
 	require.NoError(t, os.WriteFile(marker, nil, 0600))
-	require.True(t, beginAstraWSTurn(c, nil, astraEffortModel, true))
-	require.False(t, beginAstraWSTurn(c, nil, astraEffortModel, false))
+	require.True(t, beginAstraWSTurn(c, nil, astraEffortModel, nil, true))
+	require.False(t, beginAstraWSTurn(c, nil, astraEffortModel, nil, false))
 	require.NoError(t, os.Remove(marker))
-	require.False(t, beginAstraWSTurn(c, nil, astraEffortModel, true))
-	require.True(t, beginAstraWSTurn(c, nil, astraEffortModel, false))
+	require.False(t, beginAstraWSTurn(c, nil, astraEffortModel, nil, true))
+	require.True(t, beginAstraWSTurn(c, nil, astraEffortModel, nil, false))
 }
 
 func runAstraWSSession(t *testing.T, turns []astraWSTurn, configure func(*testing.T, *OpenAIWSIngressHooks), replayEfforts map[int]string, settings ...*SettingService) {

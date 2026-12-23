@@ -8,7 +8,9 @@
 | 第一父 | `00df3ef582b9f89d49ea79adbae68330f9e98681`，与 fetch 后的跟踪分支 github/main 一致 |
 | 第二父 | Wei-Shaw/sub2api main、v0.2.32 标签和 MERGE_HEAD 均为 `998890b2d8841464191cea06a297b27d39adb2f6`，VERSION 为 0.2.32 |
 | 共同祖先 | `eb78a3370021d777dba47b3c5774e8165c49eea3`，上游增量 33 个提交，105 个文件 |
-| 状态 | 使用 --no-ff --no-commit，等待审核。未提交、推送或部署 |
+| 合并提交 | `6294da4fe`，2026-12-23 审核后提交，含下文 Prompt Risk 修正 |
+| 同分支合入 | 本地分支 `feature/hy/10251_astra_effort_level`（`27d817532`，基于同一第一父），合并提交 `09edac078`，见[合入 10251](#合入-10251) |
+| 状态 | 只在本地提交，未推送、未部署 |
 
 ## [上游发布说明](https://github.com/Wei-Shaw/sub2api/releases/tag/v0.2.32) 与上线关注项
 
@@ -34,9 +36,18 @@
 
 其余本地功能包括组织与部门授权、跨站汇总、子管理员、Prompt Risk、Prompt Metrics、图片生成、GPT 额度与降智测试、订阅重置、并发预设和 Redis 版本要求。文件核验与自动测试不能替代生产验收。
 
+## 合入 10251
+
+[GPT-6.3 Astra 全局档位与分组档位](../../features/openai-astra-reasoning-effort-design-cn.md)与 v0.2.32 放在同一分支审核和发布。合并无文本冲突。
+
+- **范围。** 计入 10251 后，上游改动 105 个文件，本地改动 959 个，共同修改 24 个。比上文 23 个多出 `backend/internal/service/openai_codex_models_service.go`：上游补齐模型目录，10251 在计算 ETag 前改写默认档位，两者都在。10251 自身 45 个文件与上游重叠 4 个，另外 3 个是 `openai_gateway_forward.go` 和中英文 `settings.ts`。
+- **无相互覆盖。** 逐行比较双方的增删行及重复次数，上游 105 个文件和 10251 的 45 个文件的改动全部保留。上文“31 份 docs/features 零变动”只针对 v0.2.32，10251 改了其中 2 份。
+- **审核后的三处修正。** 保存全局档位后若回读失败，本实例立即使用新档位，不再沿用旧值。不限制的分组只用后缀选档（如 `gpt-6.3-astra-max`）时，把所选档位明确发给上游，并受分组上限和拒绝规则约束，此前按 max 计费却没有发出档位。“使用密钥”弹窗不再把目录默认档位写进 Codex 配置，否则复制过配置的用户不再跟随后续调整。
+- **上线前必做。** 先在 118、124 各执行[上线与调档前检查](../../features/openai-astra-reasoning-effort-design-cn.md#上线与调档前检查)的第一条查询。没选过档位的 Codex 用户会从 low 升到 medium，用量随之上升，建议先上一个站点观察一天。
+
 ## 验证
 
-以下 Go 数字含子测试，不同套件有重叠。使用 Go 1.27.5，三套均执行 go test -p 1 -count=1 ./... 并分别指定标签。
+下表是 v0.2.32 单独合并时的结果，合入 10251 并修正后的复验见表后。以下 Go 数字含子测试，不同套件有重叠。使用 Go 1.27.5，三套均执行 go test -p 1 -count=1 ./... 并分别指定标签。
 
 | 检查 | 结果 |
 | --- | --- |
@@ -47,6 +58,17 @@
 | 前端 | pnpm 冻结安装、typecheck、lint:check、i18n 和生产构建通过。首轮 3 个 GroupsView 用例超时，AccountsView.selectAllResults 有未处理异步错误。分组 3 文件 17 项复跑通过，限制 2 至 6 个 worker 后全量 466 文件 4032 项通过，未改超时和断言 |
 | 生成与构建 | unit vet、go build ./...、embed 构建通过。隔离启动 /health、首页及主 JS 均 200，Redis PONG，临时服务已停。仓库外候选代码两轮 Ent、Wire 生成，第二轮无漂移，与暂存树仅临时 go.sum 不同 |
 | 静态检查 | golangci-lint 2.14.0 相对第一父增量 0。Windows 全量仍报 7 项 unused，均在未改动的 internal/server/graceful/protocol.go。go mod tidy -diff 仍提示 testcontainers-go v0.40.0 从间接依赖移为直接依赖，保留原文件 |
+
+2026-12-23 合入 10251 并完成上述修正后复验，全部退出 0：
+
+| 检查 | 结果 |
+| --- | --- |
+| Go | 默认 19728 通过、14 跳过，unit 35784 通过、41 跳过，integration 18831 通过、18 跳过。仍无 Docker，仓储整包未覆盖，隔离数据库未重跑 |
+| Astra 验收命令 | 62 个顶层测试通过，无跳过。Python 回退测试 9 项通过 |
+| 前端 | typecheck、lint:check 通过，466 文件 4034 项通过。未重跑生产构建 |
+| 静态检查 | unit 与 integration 的 go vet 通过，golangci-lint 相对第一父增量 0 |
+
+同日其他轮次遇到两处偶发失败，在合并前的 main 上同样能复现：默认标签下的 `..._TurnRetryForcesFreshConn`（WebSocket 关闭超时）和 `AccountsView.selectAllResults.spec.ts` 的未处理异步错误。
 
 未接入真实厂商或生产环境。建议先审核合并和价格变化，发布另行确认。
 
