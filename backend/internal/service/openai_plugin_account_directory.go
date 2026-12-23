@@ -143,6 +143,10 @@ func (s *OpenAIGatewayService) ResolvePluginOutboundIdentity(ctx context.Context
 	if account.Type != AccountTypeOAuth || !account.IsOpenAIOAuthLike() {
 		return nil, nil
 	}
+	proxyURL, err := requireAccountProxyURL(ctx, account, nil)
+	if err != nil {
+		return nil, err
+	}
 	token, _, err := s.GetAccessToken(ctx, account)
 	if err != nil {
 		return nil, err
@@ -160,7 +164,7 @@ func (s *OpenAIGatewayService) ResolvePluginOutboundIdentity(ctx context.Context
 		AccountID:   account.ID,
 		Platform:    account.Platform,
 		AccountType: account.Type,
-		ProxyURL:    resolveAccountProxyURL(account),
+		ProxyURL:    proxyURL,
 		Token:       token,
 		Headers:     headers,
 	}, nil

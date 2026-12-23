@@ -222,7 +222,12 @@ func (h *OpenAIOAuthHandler) RefreshToken(c *gin.Context) {
 			response.BadRequest(c, "代理不可用")
 			return
 		}
-		if err == nil && proxy != nil {
+		// 指定了代理却查不到时不得改走直连。
+		if err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+		if proxy != nil {
 			proxyURL = proxy.URL()
 		}
 	}

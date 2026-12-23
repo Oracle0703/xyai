@@ -187,7 +187,12 @@ func updateProxyAndInvalidateProbeSnapshots(ctx context.Context, client *dbent.C
 	if currentIdentity == proxyProbeIdentityFromService(proxyIn) {
 		return updated, nil
 	}
-	accountIDs, err := invalidateProxyProbeSnapshots(ctx, client, proxyIn.ID)
+	if _, err := invalidateProxyProbeSnapshots(ctx, client, proxyIn.ID); err != nil {
+		return nil, err
+	}
+	// 调度缓存里的账号内嵌代理地址，出口变更后必须通知全部绑定账号；
+	// 只通知清掉探测快照的账号会漏掉 OAuth 账号，它们会继续走旧地址。
+	accountIDs, err := listProxyBoundAccountIDs(ctx, client, proxyIn.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -195,6 +200,27 @@ func updateProxyAndInvalidateProbeSnapshots(ctx context.Context, client *dbent.C
 		return nil, err
 	}
 	return updated, nil
+}
+
+func listProxyBoundAccountIDs(ctx context.Context, exec sqlExecutor, proxyID int64) ([]int64, error) {
+	rows, err := exec.QueryContext(ctx, `
+		SELECT id FROM accounts
+		WHERE proxy_id = $1 AND deleted_at IS NULL
+		ORDER BY id
+	`, proxyID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	accountIDs := make([]int64, 0)
+	for rows.Next() {
+		var accountID int64
+		if err := rows.Scan(&accountID); err != nil {
+			return nil, err
+		}
+		accountIDs = append(accountIDs, accountID)
+	}
+	return accountIDs, rows.Err()
 }
 
 func lockProxyProbeIdentity(ctx context.Context, client *dbent.Client, proxyID int64) (proxyProbeIdentity, error) {

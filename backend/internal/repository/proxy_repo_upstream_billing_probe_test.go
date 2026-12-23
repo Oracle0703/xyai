@@ -33,8 +33,10 @@ func TestProxyUpdateInvalidatesBoundProbeSnapshotsAndEnqueuesOutboxAtomically(t 
 	mock.ExpectQuery(`(?s)UPDATE accounts.*- 'upstream_billing_probe'.*- 'ollama_cloud_usage_snapshot'.*type = 'apikey'.*extra \? 'upstream_billing_probe'.*platform IN \(` + regexp.QuoteMeta(ollamaCloudUsagePlatformsSQL) + `\).*extra \? 'ollama_cloud_usage_snapshot'.*RETURNING id`).
 		WithArgs(int64(9)).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(17)).AddRow(int64(18)))
+	// 25 是没有探测快照的 OAuth 账号：不清快照，但调度缓存同样要失效。
+	expectProxyBoundAccounts(mock, 9, 17, 18, 25)
 	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO scheduler_outbox (event_type, account_id, group_id, payload)")).
-		WithArgs(service.SchedulerOutboxEventAccountBulkChanged, nil, nil, accountIDsPayloadMatcher{want: []int64{17, 18}}).
+		WithArgs(service.SchedulerOutboxEventAccountBulkChanged, nil, nil, accountIDsPayloadMatcher{want: []int64{17, 18, 25}}).
 		WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectCommit()
 
@@ -73,6 +75,7 @@ func TestProxyUpdateRollsBackWhenProbeInvalidationOutboxFails(t *testing.T) {
 	mock.ExpectQuery(`(?s)UPDATE accounts.*- 'upstream_billing_probe'.*- 'ollama_cloud_usage_snapshot'.*type = 'apikey'.*extra \? 'upstream_billing_probe'.*platform IN \(` + regexp.QuoteMeta(ollamaCloudUsagePlatformsSQL) + `\).*extra \? 'ollama_cloud_usage_snapshot'.*RETURNING id`).
 		WithArgs(int64(9)).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(17)))
+	expectProxyBoundAccounts(mock, 9, 17)
 	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO scheduler_outbox (event_type, account_id, group_id, payload)")).
 		WillReturnError(errors.New("outbox failed"))
 	mock.ExpectRollback()
@@ -109,6 +112,58 @@ func TestProxyUpdateSkipsProbeInvalidationForNonIdentityChange(t *testing.T) {
 
 	require.NoError(t, err)
 	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+// 绑定账号全是 OAuth 时没有快照可清，仍必须发出调度失效事件；没有绑定账号则不发事件。
+func TestProxyUpdateEnqueuesAccountsWithoutProbeSnapshots(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		bound []int64
+	}{
+		{name: "oauth only", bound: []int64{25, 26}},
+		{name: "unbound proxy"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			db, mock, err := sqlmock.New()
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = db.Close() })
+			client := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
+			t.Cleanup(func() { _ = client.Close() })
+
+			mock.ExpectBegin()
+			mock.ExpectQuery(`(?s)` + regexp.QuoteMeta("SELECT protocol, host, port") + `.*` + regexp.QuoteMeta("FOR NO KEY UPDATE")).
+				WithArgs(int64(9)).
+				WillReturnRows(sqlmock.NewRows([]string{"protocol", "host", "port", "username", "password", "status"}).
+					AddRow("http", "old.example", 8080, "", "", service.StatusActive))
+			mock.ExpectExec(`(?s)UPDATE "proxies" SET`).WillReturnResult(sqlmock.NewResult(0, 1))
+			expectProxyUpdateReload(mock, 9, "new.example", "", "")
+			mock.ExpectQuery(`(?s)UPDATE accounts.*RETURNING id`).
+				WithArgs(int64(9)).
+				WillReturnRows(sqlmock.NewRows([]string{"id"}))
+			expectProxyBoundAccounts(mock, 9, tt.bound...)
+			if len(tt.bound) > 0 {
+				mock.ExpectExec(regexp.QuoteMeta("INSERT INTO scheduler_outbox (event_type, account_id, group_id, payload)")).
+					WithArgs(service.SchedulerOutboxEventAccountBulkChanged, nil, nil, accountIDsPayloadMatcher{want: tt.bound}).
+					WillReturnResult(sqlmock.NewResult(1, 1))
+			}
+			mock.ExpectCommit()
+
+			repo := newProxyRepositoryWithSQL(client, db)
+			proxy := &service.Proxy{ID: 9, Name: "proxy", Protocol: "http", Host: "new.example", Port: 8080, Status: service.StatusActive}
+			require.NoError(t, repo.Update(context.Background(), proxy))
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+}
+
+func expectProxyBoundAccounts(mock sqlmock.Sqlmock, proxyID int64, accountIDs ...int64) {
+	rows := sqlmock.NewRows([]string{"id"})
+	for _, id := range accountIDs {
+		rows.AddRow(id)
+	}
+	mock.ExpectQuery(`(?s)SELECT id FROM accounts\s+WHERE proxy_id = \$1 AND deleted_at IS NULL`).
+		WithArgs(proxyID).
+		WillReturnRows(rows)
 }
 
 func expectProxyUpdateReload(mock sqlmock.Sqlmock, id int64, host, username, password string) {

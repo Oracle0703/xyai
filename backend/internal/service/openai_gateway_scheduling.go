@@ -1803,6 +1803,10 @@ func (s *OpenAIGatewayService) recheckSelectedOpenAIAccountFromDBBeforeProfit(ct
 	if err != nil || latest == nil {
 		return nil
 	}
+	// 绑定的代理已不存在时，转发会以空代理直连：跳过该账号，由调度改选其他账号。
+	if accountBoundProxyMissing(latest) {
+		return nil
+	}
 	if !s.openAIAccountMatchesSchedulingGroup(latest, groupID) {
 		return nil
 	}

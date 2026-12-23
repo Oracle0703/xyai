@@ -971,6 +971,16 @@ func (s *TokenRefreshService) refreshWithRetryWithRateGate(
 		if errors.Is(err, errRefreshSkipped) {
 			return errRefreshSkipped
 		}
+		if errors.Is(err, ErrAccountProxyUnavailable) {
+			// 出口解析失败，没有向上游发过请求，不能当作凭据或平台故障：
+			// 只跳过本轮，不冷却账号，也不计入平台熔断，下个周期自动重试。
+			slog.Warn("token_refresh.account_proxy_unavailable",
+				"account_id", account.ID,
+				"platform", account.Platform,
+				"error", logredact.RedactText(err.Error()),
+			)
+			return errRefreshSkipped
+		}
 		if isProviderScopedTerminalRefreshError(err) {
 			return err
 		}
@@ -1467,11 +1477,11 @@ func (s *TokenRefreshService) ensureOpenAIPrivacy(ctx context.Context, account *
 		return
 	}
 
-	var proxyURL string
-	if account.ProxyID != nil && s.proxyRepo != nil {
-		if p, err := s.proxyRepo.GetByID(ctx, *account.ProxyID); err == nil && p != nil {
-			proxyURL = p.URL()
-		}
+	proxyURL, err := requireAccountProxyURL(ctx, account, s.proxyRepo)
+	if err != nil {
+		// 不写入隐私状态，后续刷新成功时会再次尝试。
+		slog.Warn("token_refresh.privacy_proxy_unavailable", "account_id", account.ID, "error", err)
+		return
 	}
 
 	mode := disableOpenAITraining(ctx, s.privacyClientFactory, token, proxyURL)

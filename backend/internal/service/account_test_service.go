@@ -427,6 +427,10 @@ func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int
 		return s.sendErrorAndEnd(c, "Account not found")
 	}
 	bindAccountTestPlatform(c, account)
+	// 各平台的测试请求都直接使用随账号加载的代理，缺失时会改走直连，在这里统一拦下。
+	if accountBoundProxyMissing(account) {
+		return s.sendErrorAndEnd(c, ErrAccountProxyUnavailable.Message)
+	}
 
 	// Synthetic UI load-test accounts exercise the real SSE parsing and modal
 	// interactions, but intentionally do not send their placeholder credentials

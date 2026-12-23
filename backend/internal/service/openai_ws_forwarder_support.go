@@ -652,6 +652,10 @@ func (s *OpenAIGatewayService) resolveAccountByPreviousResponseIDForCapability(
 			dropTransient()
 			return 0, nil, "", nil
 		}
+		// 与普通选号一致：绑定的代理缺失只跳过本次复用，保留续链绑定。
+		if accountBoundProxyMissing(latest) {
+			return 0, nil, "", nil
+		}
 		if !s.openAIAccountMatchesSchedulingGroup(latest, groupID) {
 			return 0, nil, "", nil
 		}

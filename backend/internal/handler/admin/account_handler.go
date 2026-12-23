@@ -3255,7 +3255,7 @@ func (h *AccountHandler) SetPrivacy(c *gin.Context) {
 		return
 	}
 	if mode == "" {
-		response.BadRequest(c, "Cannot set privacy: missing access_token")
+		response.BadRequest(c, "Cannot set privacy: missing access_token or the bound proxy is unavailable")
 		return
 	}
 	// 从 DB 重新读取以确保返回最新状态

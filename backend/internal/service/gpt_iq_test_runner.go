@@ -148,9 +148,10 @@ func (p *gptIQUpstreamProber) Probe(ctx context.Context, account *Account, req G
 	defer cancel()
 	httpReq = httpReq.WithContext(WithHTTPUpstreamProfile(callCtx, HTTPUpstreamProfileOpenAI))
 
-	proxyURL := ""
-	if account.ProxyID != nil && account.Proxy != nil {
-		proxyURL = account.Proxy.URL()
+	proxyURL, err := requireAccountProxyURL(ctx, account, nil)
+	if err != nil {
+		result.Reason = GPTQuotaStatusAccountUnavailable
+		return result
 	}
 	started := p.now()
 	result.Dispatched = true

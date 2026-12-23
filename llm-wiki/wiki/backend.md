@@ -379,6 +379,19 @@ OAuth token refresh 使用按账号 ID 递增的游标分页, 每页默认 `cand
 - `backend/internal/service/proxy_expiry_service.go` 定时 `SweepExpiredProxies`; `proxy_fallback.go` 的 `ResolveProxyFallbackTarget` 按 `fallback_mode`(`none` / `proxy` / `direct`)沿 `backup_proxy_id` 链解析过期代理应改投的目标, `RevertProxyFallback` 支持手动回切。
 - 账号回切来源记录在 `accounts.proxy_fallback_origin_id`; 前端入口在 `ProxiesView.vue`(有效期/回退模式)与 `AccountsView.vue`(回切)。
 - `provideCleanup` 的 `ProxyExpiryService` 步骤负责停止该后台任务。
+- `none` 表示到期后不改绑、继续使用原代理，不是阻断。
+
+账号代理出口:
+
+- 需要按账号代理访问上游时用 `service/account_proxy_resolver.go` 的 `requireAccountProxyURL`。绑定了代理但查询失败或记录不存在时返回 `ErrAccountProxyUnavailable`（503, `ACCOUNT_PROXY_UNAVAILABLE`）, 不得以空地址改走直连。已接入 OpenAI token 刷新、额度查询/重置、三个隐私设置入口、用量探测、Codex 模型列表、IQ 测试、Agent Identity 注册、Live 控制连接、插件账号身份, 以及国内平台（含 Cline、Command Code）的余额/额度。账号刚从数据库完整加载时 `proxyRepo` 传 nil。
+- `TestAccountConnection` 和 `doUpstreamModelsRequest` 用 `accountBoundProxyMissing` 统一拦截, 覆盖全部平台。后台 `POST /api/v1/admin/openai/refresh-token` 指定的 `proxy_id` 查不到时直接报错。
+- `gateway_websearch_emulation.go` 的 `resolveAccountProxyURL` 名称相近但缺失时返回空地址, 不能用于上述场景。Claude、Gemini、Antigravity 和 Grok 的刷新、额度等入口仍会忽略代理查询错误, 尚未接入。
+- 账号没有绑定代理（`proxy_id` 为空）时按设计直连, 系统没有“必须绑定代理”的开关; 新增 API Key 账号时的模型预览（`models/sync-upstream-preview`）不带代理。
+- 选号的数据库复核（`recheckSelectedOpenAIAccountFromDBBeforeProfit`）和 `previous_response_id` 续链选号会跳过代理缺失的账号; 续链绑定保留, 代理恢复后可继续使用。
+- 调度缓存的完整账号内嵌代理地址, 默认调度器用它转发。`proxy_repo.go` 修改代理的协议、主机、端口、凭据或状态时, 在同一事务里向 `scheduler_outbox` 写入全部绑定账号, 不只是有探测快照的账号。
+- `openai_ws_pool.go` 的连接匹配条件包含建连时的代理地址。更换代理或原地改地址后, 旧连接不再接新请求, 空闲旧连接等淘汰或到期后关闭。
+- 已建立的客户端 WebSocket 会话（`ctx_pool` 和 HTTP Bridge）仍沿用建连时的账号与代理, 更换代理只影响新会话。
+- 回归入口: `service/account_proxy_egress_test.go`、`handler/admin/openai_oauth_handler_proxy_test.go`、`repository/proxy_repo_upstream_billing_probe_test.go`（均为 `-tags=unit`）, 真实 PostgreSQL 用例 `TestProxyIdentityUpdateInvalidatesProbeAndRejectsInFlightSnapshot`（`-tags=integration`）。
 
 ## HTTP Server 与路由
 

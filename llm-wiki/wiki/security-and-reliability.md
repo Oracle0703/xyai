@@ -29,6 +29,7 @@
 - 自定义 API Key 格式不合法、太短或已占用均返回 HTTP 400、`API_KEY_UNAVAILABLE`。客户端按统一结果提示重选 Key。
 - OpenAI WebSocket 和 HTTP 桥接遇到无法解析、已过期的 `previous_response_id` 或无法复原的上下文，显式报错或以 1008 关闭，客户端应携完整上下文重发。新轮次遇用户并发上限可有界排队，最长 60 秒。
 - 上游容量降载返回超过单次 8 秒等待上限的 `Retry-After` 时，非号池账号立即切换；下发容量错误剥离长等待头，可重放的 WS 轮次保留同账号重试。OpenAI SSE 断流熔断按账号和代理共同隔离。
+- OpenAI 账号绑定的代理无法解析时按出口配置故障处理: token 刷新、额度、隐私、探测和测试请求都不发出, 不改走直连。后台刷新只记 `token_refresh.account_proxy_unavailable` 并等下个周期, 不冷却账号, 也不计入平台熔断。WS 连接池的匹配键含代理凭据, 只能在内存比较, 不得写入日志。覆盖范围见 [backend](backend.md) 的“账号代理出口”。
 - 内容安全审计扫描会剥离已校验的内联 Base64 图片载荷。OpenAI Responses 终态 output 有项目但只有思考内容时，即便带 usage 也按空回复处理；空数组带 usage 仍有兼容分支。非流式 JSON 即使错误标为 SSE 也提取用量。
 
 ## 风控结果与账号调度
