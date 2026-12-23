@@ -434,6 +434,66 @@ func TestOpenAIScheduling_StaleCacheNeverOverridesVerifiedProxy(t *testing.T) {
 	}
 }
 
+// egressRotatingRepo 每次读库都返回更新的代理地址，用来判断最终采用的是哪一次读取。
+type egressRotatingRepo struct {
+	schedulerTestOpenAIAccountRepo
+	reads *int
+}
+
+func (r egressRotatingRepo) GetByID(ctx context.Context, id int64) (*Account, error) {
+	account, err := r.schedulerTestOpenAIAccountRepo.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	*r.reads++
+	latest := *account
+	latest.Proxy = egressProxy(*account.ProxyID, fmt.Sprintf("read-%d.invalid", *r.reads))
+	return &latest, nil
+}
+
+// 缓存不可用而重新读库时，后一次读到的代理更新，不得再被前一次复核结果覆盖。
+func TestOpenAIScheduling_LaterDatabaseReadIsNotOverridden(t *testing.T) {
+	gid, bound := int64(10103), int64(5)
+	stored := egressAccount(&bound, egressProxy(5, "stored.invalid"))
+	stored.GroupIDs = []int64{gid}
+	incomplete := *stored
+	incomplete.Proxy = nil
+	for name, byID := range map[string]map[int64]*Account{
+		"cache miss":           {},
+		"cached without proxy": {stored.ID: &incomplete},
+	} {
+		for _, batch := range []bool{false, true} {
+			for _, sticky := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/batch=%t/sticky=%t", name, batch, sticky), func(t *testing.T) {
+					cfg := &config.Config{}
+					cfg.Gateway.Scheduling.LoadBatchEnabled = batch
+					cfg.Gateway.Scheduling.DbFallbackEnabled = true
+					bindings := map[string]int64{}
+					if sticky {
+						bindings["openai:s1"] = stored.ID
+					}
+					reads := 0
+					repo := egressRotatingRepo{schedulerTestOpenAIAccountRepo{accounts: []Account{*stored}}, &reads}
+					svc := &OpenAIGatewayService{
+						accountRepo:      repo,
+						cache:            &schedulerTestGatewayCache{sessionBindings: bindings},
+						cfg:              cfg,
+						rateLimitService: newOpenAIAdvancedSchedulerRateLimitService(""),
+						schedulerSnapshot: &SchedulerSnapshotService{accountRepo: repo, cfg: cfg, cache: &openAISnapshotCacheStub{
+							snapshotAccounts: []*Account{stored}, accountsByID: byID,
+						}},
+						concurrencyService: NewConcurrencyService(schedulerTestConcurrencyCache{}),
+					}
+					selection, _, err := svc.SelectAccountWithScheduler(context.Background(), &gid, "", "s1", "gpt-5.1", nil, OpenAIUpstreamTransportAny, false)
+					require.NoError(t, err)
+					require.Greater(t, reads, 1)
+					require.Equal(t, fmt.Sprintf("http://read-%d.invalid:8888", reads), selection.Account.Proxy.URL())
+				})
+			}
+		}
+	}
+}
+
 // 所有平台共用的出口检查：缓存条目缺代理时回源一次，仍缺失则拒绝，不得交给转发层直连。
 func TestSchedulerHydration_NeverReturnsAccountWithMissingProxy(t *testing.T) {
 	id := int64(5)

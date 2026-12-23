@@ -1894,12 +1894,12 @@ func (s *OpenAIGatewayService) isOpenAIAccountBlockedBySchedulingThreshold(ctx c
 	return s.rateLimitService.ApplyAccountSchedulingThreshold(ctx, account)
 }
 
-// hydrateSelectedOpenAIAccount 从调度缓存取完整账号，但代理以数据库复核结果为准。
-// 传入的 verified 已经过 recheckSelectedOpenAIAccountFromDB；缓存可能还没收到代理变更，
-// 直接采用会让请求从旧出口发出。
+// hydrateSelectedOpenAIAccount 取得交给转发层的完整账号。
+// 传入的 verified 已经过 recheckSelectedOpenAIAccountFromDB。结果来自调度缓存时，缓存可能
+// 还没收到代理变更，代理以 verified 为准；结果来自数据库时晚于 verified，原样使用。
 func (s *OpenAIGatewayService) hydrateSelectedOpenAIAccount(ctx context.Context, groupID *int64, verified *Account) (*Account, error) {
-	hydrated, err := s.schedulerSnapshot.hydrateSelectedAccount(ctx, groupID, verified)
-	if err != nil || hydrated == nil || s.schedulerSnapshot == nil || s.accountRepo == nil {
+	hydrated, fromCache, err := s.schedulerSnapshot.hydrateSelectedAccountWithSource(ctx, groupID, verified)
+	if err != nil || !fromCache || s.accountRepo == nil {
 		return hydrated, err
 	}
 	// 缓存对象可能被并发请求共享，改浅拷贝。

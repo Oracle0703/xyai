@@ -388,7 +388,7 @@ OAuth token refresh 使用按账号 ID 递增的游标分页, 每页默认 `cand
 - `gateway_websearch_emulation.go` 的 `resolveAccountProxyURL` 名称相近但缺失时返回空地址, 不能用于上述场景。Claude、Gemini、Antigravity 和 Grok 的刷新、额度等入口仍会忽略代理查询错误, 尚未接入。
 - 账号没有绑定代理（`proxy_id` 为空）时按设计直连, 系统没有“必须绑定代理”的开关; 新增 API Key 账号时的模型预览（`models/sync-upstream-preview`）不带代理。
 - 选号的数据库复核（`recheckSelectedOpenAIAccountFromDBBeforeProfit`）和 `previous_response_id` 续链选号会跳过代理缺失的账号; 续链绑定保留, 代理恢复后可继续使用。
-- 默认调度器最后仍从调度缓存取完整账号, 但 `hydrateSelectedOpenAIAccount` 以数据库复核得到的代理覆盖缓存中的代理, 缓存过期不会让 OpenAI 请求走旧出口。各平台共用的 `hydrateSelectedAccount` 遇到缓存账号缺少绑定代理时回源一次, 仍缺失则返回 `ErrAccountProxyUnavailable`, 不交给转发层。
+- 默认调度器最后仍从调度缓存取完整账号, 但 `hydrateSelectedOpenAIAccount` 以数据库复核得到的代理覆盖缓存中的代理, 缓存过期不会让 OpenAI 请求走旧出口。缓存未命中或缺代理而重新读库时, 以这次较新的读取为准, 不再覆盖。各平台共用的 `hydrateSelectedAccount` 遇到缓存账号缺少绑定代理时回源一次, 仍缺失则返回 `ErrAccountProxyUnavailable`, 不交给转发层。
 - 调度缓存的完整账号内嵌代理地址, 其他平台直接用它转发。`proxy_repo.go` 修改代理的协议、主机、端口、凭据或状态时, 在同一事务里向 `scheduler_outbox` 写入全部绑定账号, 不只是有探测快照的账号。
 - `openai_ws_pool.go` 的连接匹配条件包含建连时的代理地址。更换代理或原地改地址后, 旧连接不再接新请求, 空闲旧连接等淘汰或到期后关闭。
 - 已建立的客户端 WebSocket 会话（`ctx_pool` 和 HTTP Bridge）仍沿用建连时的账号与代理, 更换代理只影响新会话。

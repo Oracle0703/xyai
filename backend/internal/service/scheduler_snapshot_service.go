@@ -351,59 +351,72 @@ func (s *SchedulerSnapshotService) loadAndPublishFallback(ctx context.Context, b
 
 // hydrateSelectedAccount checks the full account before handing it to the forwarder.
 func (s *SchedulerSnapshotService) hydrateSelectedAccount(ctx context.Context, groupID *int64, account *Account) (*Account, error) {
+	hydrated, _, err := s.hydrateSelectedAccountWithSource(ctx, groupID, account)
+	return hydrated, err
+}
+
+// hydrateSelectedAccountWithSource 另外返回结果是否来自调度缓存；为 false 时是刚从数据库读到的。
+func (s *SchedulerSnapshotService) hydrateSelectedAccountWithSource(ctx context.Context, groupID *int64, account *Account) (*Account, bool, error) {
 	if s == nil || account == nil {
-		return account, nil
+		return account, false, nil
 	}
-	hydrated, err := s.GetAccount(ctx, account.ID)
+	hydrated, fromCache, err := s.getAccountWithSource(ctx, account.ID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if hydrated == nil {
-		return nil, fmt.Errorf("selected account %d not found during hydration", account.ID)
+		return nil, false, fmt.Errorf("selected account %d not found during hydration", account.ID)
 	}
 	// 缓存条目缺少绑定的代理时回源一次；仍然缺失就不交给转发层，否则会改走直连。
 	if accountBoundProxyMissing(hydrated) && s.accountRepo != nil {
 		if hydrated, err = s.accountRepo.GetByID(ctx, account.ID); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if hydrated == nil {
-			return nil, fmt.Errorf("selected account %d not found during hydration", account.ID)
+			return nil, false, fmt.Errorf("selected account %d not found during hydration", account.ID)
 		}
+		fromCache = false
 	}
 	if accountBoundProxyMissing(hydrated) {
-		return nil, ErrAccountProxyUnavailable
+		return nil, false, ErrAccountProxyUnavailable
 	}
 	if s.cfg.SimpleModeGroupIsolationEnabled() && !hydrated.matchesSchedulingGroup(groupID) {
-		return nil, ErrNoAvailableAccounts
+		return nil, false, ErrNoAvailableAccounts
 	}
-	return hydrated, nil
+	return hydrated, fromCache, nil
 }
 
 func (s *SchedulerSnapshotService) GetAccount(ctx context.Context, accountID int64) (*Account, error) {
+	account, _, err := s.getAccountWithSource(ctx, accountID)
+	return account, err
+}
+
+func (s *SchedulerSnapshotService) getAccountWithSource(ctx context.Context, accountID int64) (*Account, bool, error) {
 	if accountID <= 0 {
-		return nil, nil
+		return nil, false, nil
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if s.cache != nil {
 		account, err := s.cache.GetAccount(ctx, accountID)
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, ctxErr
+			return nil, false, ctxErr
 		}
 		if err != nil {
 			logger.LegacyPrintf("service.scheduler_snapshot", "[Scheduler] account cache read failed: id=%d err=%v", accountID, err)
 		} else if account != nil {
-			return account, nil
+			return account, true, nil
 		}
 	}
 
 	if err := s.guardFallback(ctx); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	fallbackCtx, cancel := s.withFallbackTimeout(ctx)
 	defer cancel()
-	return s.accountRepo.GetByID(fallbackCtx, accountID)
+	account, err := s.accountRepo.GetByID(fallbackCtx, accountID)
+	return account, false, err
 }
 
 // GetGroupByID 获取分组信息（供调度器使用）
