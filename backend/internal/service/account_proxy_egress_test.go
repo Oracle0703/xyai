@@ -5,6 +5,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -382,4 +383,75 @@ func TestAccountSideRequests_BoundProxyMissingSendsNothing(t *testing.T) {
 		require.False(t, result.Dispatched)
 		require.Zero(t, upstream.calls)
 	})
+}
+
+// 调度缓存可能还没收到代理变更：无论缓存里是什么，交给转发层的都必须是数据库里的代理。
+func TestOpenAIScheduling_StaleCacheNeverOverridesVerifiedProxy(t *testing.T) {
+	gid, bound, previous := int64(10103), int64(5), int64(6)
+	account := func(proxyID *int64, proxy *Proxy) *Account {
+		a := egressAccount(proxyID, proxy)
+		a.GroupIDs = []int64{gid}
+		return a
+	}
+	for name, cached := range map[string]*Account{
+		"address edited in place": account(&bound, egressProxy(5, "old.invalid")),
+		"rebound to another id":   account(&previous, egressProxy(6, "old.invalid")),
+		"bound after caching":     account(nil, nil),
+		"cached without proxy":    account(&bound, nil),
+	} {
+		for _, advanced := range []string{"", "true"} {
+			for _, batch := range []bool{false, true} {
+				for _, sticky := range []bool{false, true} {
+					t.Run(fmt.Sprintf("%s/advanced=%s/batch=%t/sticky=%t", name, advanced, batch, sticky), func(t *testing.T) {
+						cfg := &config.Config{}
+						cfg.Gateway.Scheduling.LoadBatchEnabled = batch
+						bindings := map[string]int64{}
+						if sticky {
+							bindings["openai:s1"] = cached.ID
+						}
+						repo := schedulerTestOpenAIAccountRepo{accounts: []Account{*account(&bound, egressProxy(5, "new.invalid"))}}
+						svc := &OpenAIGatewayService{
+							accountRepo:      repo,
+							cache:            &schedulerTestGatewayCache{sessionBindings: bindings},
+							cfg:              cfg,
+							rateLimitService: newOpenAIAdvancedSchedulerRateLimitService(advanced),
+							schedulerSnapshot: &SchedulerSnapshotService{accountRepo: repo, cache: &openAISnapshotCacheStub{
+								snapshotAccounts: []*Account{cached}, accountsByID: map[int64]*Account{cached.ID: cached},
+							}},
+							concurrencyService: NewConcurrencyService(schedulerTestConcurrencyCache{}),
+						}
+						before := *cached
+						selection, _, err := svc.SelectAccountWithScheduler(context.Background(), &gid, "", "s1", "gpt-5.1", nil, OpenAIUpstreamTransportAny, false)
+						require.NoError(t, err)
+						require.Equal(t, bound, *selection.Account.ProxyID)
+						require.Equal(t, "http://new.invalid:8888", selection.Account.Proxy.URL())
+						require.Equal(t, before.ProxyID, cached.ProxyID, "shared cache entry must not be mutated")
+						require.Equal(t, before.Proxy, cached.Proxy, "shared cache entry must not be mutated")
+					})
+				}
+			}
+		}
+	}
+}
+
+// 所有平台共用的出口检查：缓存条目缺代理时回源一次，仍缺失则拒绝，不得交给转发层直连。
+func TestSchedulerHydration_NeverReturnsAccountWithMissingProxy(t *testing.T) {
+	id := int64(5)
+	cached := egressAccount(&id, nil)
+	cached.Platform = PlatformKimi
+	hydrate := func(stored *Account) (*Account, error) {
+		svc := &SchedulerSnapshotService{
+			cache:       &openAISnapshotCacheStub{accountsByID: map[int64]*Account{cached.ID: cached}},
+			accountRepo: &egressAccountRepo{account: stored},
+		}
+		return svc.hydrateSelectedAccount(context.Background(), nil, cached)
+	}
+
+	got, err := hydrate(egressAccount(&id, egressProxy(5, "a.invalid")))
+	require.NoError(t, err)
+	require.Equal(t, "http://a.invalid:8888", got.Proxy.URL())
+
+	got, err = hydrate(egressAccount(&id, nil))
+	require.ErrorIs(t, err, ErrAccountProxyUnavailable)
+	require.Nil(t, got)
 }

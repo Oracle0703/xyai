@@ -1038,7 +1038,7 @@ func (s *OpenAIGatewayService) selectAccountForModelWithExclusionsStickyHit(ctx 
 		return nil, false, noAvailableOpenAISelectionError(requestedModel, compactBlocked, filterStats.summary(""))
 	}
 
-	hydrated, err := s.schedulerSnapshot.hydrateSelectedAccount(ctx, groupID, selected)
+	hydrated, err := s.hydrateSelectedOpenAIAccount(ctx, groupID, selected)
 	if err != nil {
 		return nil, false, err
 	}
@@ -1894,8 +1894,22 @@ func (s *OpenAIGatewayService) isOpenAIAccountBlockedBySchedulingThreshold(ctx c
 	return s.rateLimitService.ApplyAccountSchedulingThreshold(ctx, account)
 }
 
+// hydrateSelectedOpenAIAccount 从调度缓存取完整账号，但代理以数据库复核结果为准。
+// 传入的 verified 已经过 recheckSelectedOpenAIAccountFromDB；缓存可能还没收到代理变更，
+// 直接采用会让请求从旧出口发出。
+func (s *OpenAIGatewayService) hydrateSelectedOpenAIAccount(ctx context.Context, groupID *int64, verified *Account) (*Account, error) {
+	hydrated, err := s.schedulerSnapshot.hydrateSelectedAccount(ctx, groupID, verified)
+	if err != nil || hydrated == nil || s.schedulerSnapshot == nil || s.accountRepo == nil {
+		return hydrated, err
+	}
+	// 缓存对象可能被并发请求共享，改浅拷贝。
+	selected := *hydrated
+	selected.ProxyID, selected.Proxy = verified.ProxyID, verified.Proxy
+	return &selected, nil
+}
+
 func (s *OpenAIGatewayService) newSelectionResult(ctx context.Context, groupID *int64, account *Account, acquired bool, release func(), waitPlan *AccountWaitPlan) (*AccountSelectionResult, error) {
-	hydrated, err := s.schedulerSnapshot.hydrateSelectedAccount(ctx, groupID, account)
+	hydrated, err := s.hydrateSelectedOpenAIAccount(ctx, groupID, account)
 	if err != nil {
 		return nil, err
 	}

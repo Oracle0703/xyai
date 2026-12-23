@@ -361,6 +361,18 @@ func (s *SchedulerSnapshotService) hydrateSelectedAccount(ctx context.Context, g
 	if hydrated == nil {
 		return nil, fmt.Errorf("selected account %d not found during hydration", account.ID)
 	}
+	// 缓存条目缺少绑定的代理时回源一次；仍然缺失就不交给转发层，否则会改走直连。
+	if accountBoundProxyMissing(hydrated) && s.accountRepo != nil {
+		if hydrated, err = s.accountRepo.GetByID(ctx, account.ID); err != nil {
+			return nil, err
+		}
+		if hydrated == nil {
+			return nil, fmt.Errorf("selected account %d not found during hydration", account.ID)
+		}
+	}
+	if accountBoundProxyMissing(hydrated) {
+		return nil, ErrAccountProxyUnavailable
+	}
 	if s.cfg.SimpleModeGroupIsolationEnabled() && !hydrated.matchesSchedulingGroup(groupID) {
 		return nil, ErrNoAvailableAccounts
 	}
