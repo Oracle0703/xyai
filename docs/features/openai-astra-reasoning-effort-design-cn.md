@@ -72,7 +72,7 @@ sudo /usr/local/sbin/xyai-astra-release deploy \
 - **映射管用户能要什么，上限管最终能发出什么。** 映射只检查用户明确写的档位，不检查网关补的档位，改写类映射对 Astra 本就不生效。例如分组对全部模型（或用 `gpt-6.3` 这类更宽的前缀）把 high、xhigh、max 都转 medium，全局调到 xhigh 后，未指定的请求按 xhigh 转发，明确的 high 也按 high 转发。若这三条映射的模型写的就是 `gpt-6.3-astra`，其中 `max` 转 medium 本身就是分组档位，该分组固定为 medium，不随全局变化。分组配 `high` 转拒绝、全局为 high 时，明确的 high 被拒绝，未指定的请求仍按 high 转发。要硬性限制 Astra，把分组的推理强度上限设到想要的档位，或给该分组配分组档位。上限对组内全部型号生效，Composite 分组里的 Claude 也受约束；分组档位只管 Astra，但紧急开关停用后只剩对明确 max 的改写（见本节最后一条）。调高全局档位前先做[上线与调档前检查](#上线与调档前检查)。
 - 按处理本次请求的分组判断。请求回落到另一个分组时，以新分组的档位为准。
 - 用量与计费使用实际档位，渠道的推理等级倍率、`OpenAIHighEffortFirstOutputTimeoutSeconds` 首包超时也随之变化。上调全局档位会提高所有跟随分组的消耗。已知偏差：池化 WS 在全局档位变化后补发整段历史的那一轮，用量档位取自历史里旧的 `configuration_update`，与实际出站档位不同。用户在会话中途自己改档位时同样发生，加入全局档位之前就存在。`sendAndRelay` 的用量取自同步前的请求，2026-12-23 用模拟上游复现：每次改档只错一轮，出站档位不受影响，渠道配置了推理等级倍率时该轮金额也按旧档位算。
-- 紧急开关停用本地规则时，全局档位不再执行，分组档位的映射退回普通映射：只在请求的模型名按字面命中该映射、且档位写在字段里时，把明确的 `max` 改写成转发值，其他档位和未指定的请求不受它影响。例如分组档位为 low 时，对 `gpt-6.3-astra` 明确的 max 按 low 转发，xhigh 仍按 xhigh 转发。Responses 和 Chat 的等价拼写（`gpt_6.3_astra`、`openai/gpt-6.3-astra`）、`-max` 后缀，以及未带 `model` 的 WS 续轮不命中，max 原样转发；停用期间也要压住这些请求的分组须设上限。用户请求 Astra 但渠道或账号把它转给其他型号时同样按普通映射处理；Composite 路由先改写请求里的模型名，映射按改写后的名字匹配。
+- 紧急开关停用本地规则时，全局档位不再执行，分组档位的映射退回普通映射：只在请求的模型名按字面命中该映射、且档位写在字段里时，把明确的 `max` 改写成转发值，其他档位和未指定的请求不受它影响。例如分组档位为 low 时，对 `gpt-6.3-astra` 明确的 max 按 low 转发，xhigh 仍按 xhigh 转发。Responses 和 Chat 的等价拼写（`gpt_6.3_astra`、`openai/gpt-6.3-astra`）、`-max` 后缀，以及未带 `model` 的 WS 续轮不命中，max 原样转发；停用期间也要压住这些请求的分组须设上限。用户请求 Astra 但渠道或账号把它转给其他型号时同样按普通映射处理；Composite 路由改写模型名后，映射仍按客户端请求的公开模型名匹配（0.2.33 起沿用上游，此前按改写后的名字匹配）。
 
 ### 上线与调档前检查
 
@@ -178,6 +178,7 @@ go test -tags=unit -count=1 -v ./internal/service ./internal/handler ./internal/
 | `TestAstraHTTPForwardedReasoningEffort` | 真实转发函数与模拟上游，核对原生、透传、协议转换、流式、全局默认、更新指令和用量。 |
 | `TestAstraOriginalSelectionAndScope`、`TestAstraHTTPGroupDefaultsAndReplay` | 渠道和 Composite 别名、缺省档位、low 上限下的 none / minimal、分组不兼容和空值防护。 |
 | `TestAstraPolicyDenialIsNotAnAccountFailure` | 三类本地策略拒绝不改变账号错误率，真实上游失败仍计入。 |
+| `TestAstraResponsesChatGroupSwitch`（handler）、`TestAstraPolicyFollowsFallbackGroup`（service） | Responses 和 Chat 切组后改用新分组的档位、上限和“不限制”，覆盖单目标和账号池。 |
 | `TestAstraMessagesGroupSwitch`（handler）、`TestAstraMessages*`（service） | 切组前原值、普通和账号池分流、声明值拒绝、日期快照与主名精确拒绝、续链重试和用量。 |
 | `TestAstraWSTurnEffort`、`TestAstraWSMissingEffortHonorsStricterGroupLimit`、`TestAstraWSPassthroughSessionSwitchAndScopedDeny` | 三种 WS 路径的逐轮请求与用量、继承、换模、输入下标变化、降档和拒绝。HTTP 桥还要确认历史回放后顶层字段与最后有效更新一致。 |
 | `TestAstraWSModelEffortAndInheritance` | 不同模型名、强度后缀、显式覆盖和会话继承。 |

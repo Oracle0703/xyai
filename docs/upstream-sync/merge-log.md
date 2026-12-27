@@ -2498,3 +2498,11 @@ git log --oneline d515c3045ce8..eb2b8632ded6
 - 2026-12-23 复核修正（未提交）：上游对 Claude 5.6 拒绝 temperature，使本地 Prompt Risk 语义复核恒定失败并放行，改为去掉该字段重试一次。补齐审核记录和 wiki 漏列的兜底价变化，更正 Token Analysis 文档中透传 `upstream_model` 的说明。非透传压缩换模的响应模型误判属上游问题，只登记不修。见[审核记录](2026-12-22-v0.2.32/review.md)。
 
 - 2026-12-23 审核通过并提交：v0.2.32 合并提交 `6294da4fe`，父提交为 `00df3ef58` 与上游 `998890b2d`，已含上一条修正。随后在同一分支合入本地 `feature/hy/10251_astra_effort_level@27d817532`（Astra 全局与分组档位），合并提交 `09edac078`，无文本冲突。上游 105 个文件与 10251 的 45 个文件逐行核对，双方改动均保留。审核后另修三处：全局档位保存后回读失败仍立即生效，不限制的分组把后缀档位明确发给上游，“使用密钥”弹窗不再写入 `model_reasoning_effort`。Go 三套、前端全量与增量静态检查的结果见[审核记录](2026-12-22-v0.2.32/review.md)。未推送、未部署。
+
+## 2026-12-27 同步 v0.2.33
+
+- 从本地 main@0c20ef5a3edf3d92e2db665f2db0abd9995f04a8 创建 `feature/hy/10254_merge_sub2api_233`，合入 Wei-Shaw/sub2api main@efc24fdc0bc22376cb0c5652960c4637269155b9，与 v0.2.33 一致。合并提交待审核后创建。
+- 冲突文件为 config.go、composite_platform.go、gateway_compat_effort_policy_test.go、content_moderation_repo.go、openai_account_scheduler.go、openai_gateway_messages.go、openai_reasoning_effort_policy.go、openai_ws_forwarder_ingress.go、openai_ws_v2_passthrough_adapter.go、ReAuthAccountModal.vue、RiskControlView.vue。保留本地归档、拦截、Prompt Risk、Grok 和 Astra 策略，通用档位、风控及 Google 重授权采用上游逻辑。本地 Antigravity 测试复用上游 gzip 解压助手。未另修上游缺陷。
+- Go 三套、隔离库补测、前端 4067 项、生成、构建、隔离启动与增量 lint 通过。无 Docker，隔离仓储仍跳过 7 项，Windows 全量 lint 有 7 项既有 unused。详见[审核记录](2026-12-27-v0.2.33/review.md)。
+
+- 2026-12-27 复核修正（未提交）：子管理员查看 Claude 用量不再撤销账号限流。分组回落到 Composite 后，Responses 和 Chat 的 Astra 改用新分组的档位与上限。Grok 自动档在 Composite 别名下按公开模型名匹配映射。过滤后换主机重试保留选号时核对过的代理。均补回归用例，Go unit、vet 与增量 lint 通过。Composite 映射改按公开模型名匹配，上线前需检查现有配置。见[审核记录](2026-12-27-v0.2.33/review.md)。

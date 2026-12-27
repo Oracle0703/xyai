@@ -23,6 +23,17 @@ func accountBoundProxyMissing(account *Account) bool {
 		(account.Proxy == nil || account.Proxy.ID != *account.ProxyID)
 }
 
+// WithVerifiedAccountProxy 返回使用 verified 代理的 latest。latest 来自调度缓存时，
+// 缓存可能还没收到代理变更；缓存对象可能被并发请求共享，所以改浅拷贝。
+func WithVerifiedAccountProxy(latest, verified *Account) *Account {
+	if latest == nil || verified == nil || latest == verified {
+		return latest
+	}
+	account := *latest
+	account.ProxyID, account.Proxy = verified.ProxyID, verified.Proxy
+	return &account
+}
+
 // requireAccountProxyURL 返回账号应使用的代理地址。未绑定代理时返回空字符串；
 // 已绑定但无法解析时返回 ErrAccountProxyUnavailable，绝不以空地址代替。
 //

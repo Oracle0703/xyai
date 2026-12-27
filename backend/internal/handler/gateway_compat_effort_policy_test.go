@@ -28,14 +28,16 @@ import (
 
 func TestOpenAIResponsesUsageReportsConfigurationUpdateEffort(t *testing.T) {
 	for _, tc := range []struct {
-		name, model, pinned, requested, ceiling, forwarded, wireTop string
-		bypassAstra                                                 bool
+		name, model, pinned, rawInputEffort, requested, ceiling, wireEffort, forwarded, wireTop string
+		bypassAstra                                                                             bool
 	}{
-		{"current turn", "gpt-6.1-sol", "medium", "high", "", "high", "medium", false},
-		{"Astra Max", "gpt-6.3-astra", "xhigh", "max", "", "max", "xhigh", true},
-		{"Astra capped", "gpt-6.3-astra", "low", "max", "high", "high", "low", true},
-		{"Astra local", "gpt-6.3-astra", "xhigh", "max", "", "medium", "medium", false},
-		{"Astra local capped", "gpt-6.3-astra", "low", "max", "high", "medium", "medium", false},
+		{"current turn", "gpt-6.1-sol", "medium", "high", "high", "", "high", "high", "medium", false},
+		{"Astra Max", "gpt-6.3-astra", "xhigh", "max", "max", "", "max", "max", "xhigh", true},
+		{"Astra capped", "gpt-6.3-astra", "low", "max", "max", "high", "high", "high", "low", true},
+		{"Astra local", "gpt-6.3-astra", "xhigh", "max", "max", "", "medium", "medium", "medium", false},
+		{"Astra local capped", "gpt-6.3-astra", "low", "max", "max", "high", "medium", "medium", "medium", false},
+		{"Astra persistent unbounded", "gpt-6.3-astra", "low", "disabled", "persistent", "", "disabled", "persistent", "low", true},
+		{"Astra persistent capped", "gpt-6.3-astra", "low", "disabled", "persistent", "high", "high", "high", "low", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			marker := filepath.Join(t.TempDir(), "astra.disabled")
@@ -44,10 +46,10 @@ func TestOpenAIResponsesUsageReportsConfigurationUpdateEffort(t *testing.T) {
 				require.NoError(t, os.WriteFile(marker, nil, 0600))
 			}
 			const input = `[{"role":"user","content":"hello"},{"type":"configuration_update","reasoning":{"effort":%q}}]`
-			body := fmt.Sprintf(`{"model":%q,"input":%s,"reasoning":{"effort":%q}}`, tc.model, fmt.Sprintf(input, tc.requested), tc.pinned)
-			wire, usage := captureResponsesEffortUsage(t, tc.model, body, tc.ceiling)
+			body := fmt.Sprintf(`{"model":%q,"input":%s,"reasoning":{"effort":%q}}`, tc.model, fmt.Sprintf(input, tc.rawInputEffort), tc.pinned)
+			wire, usage := captureResponsesEffortUsage(t, tc.model, body, tc.ceiling, nil)
 			require.Equal(t, tc.wireTop, gjson.GetBytes(wire, "reasoning.effort").String())
-			require.JSONEq(t, fmt.Sprintf(input, tc.forwarded), gjson.GetBytes(wire, "input").Raw)
+			require.JSONEq(t, fmt.Sprintf(input, tc.wireEffort), gjson.GetBytes(wire, "input").Raw)
 			require.NotNil(t, usage.RequestedReasoningEffort)
 			require.Equal(t, tc.requested, *usage.RequestedReasoningEffort)
 			require.NotNil(t, usage.ReasoningEffort)
@@ -81,7 +83,7 @@ func TestAstraUnrestrictedGroupResponsesUsage(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := fmt.Sprintf(`{"model":%q,"input":"hi","reasoning":{"effort":%q}}`, model, tc.requested)
-			wire, usage := captureResponsesEffortUsage(t, model, body, tc.ceiling, tc.mapping)
+			wire, usage := captureResponsesEffortUsage(t, model, body, tc.ceiling, nil, tc.mapping)
 			require.Equal(t, tc.forwarded, gjson.GetBytes(wire, "reasoning.effort").String())
 			require.NotNil(t, usage.RequestedReasoningEffort)
 			require.Equal(t, tc.requested, *usage.RequestedReasoningEffort)
@@ -91,23 +93,166 @@ func TestAstraUnrestrictedGroupResponsesUsage(t *testing.T) {
 	}
 
 	// A level chosen by suffix must reach the upstream that it is billed for.
-	wire, usage := captureResponsesEffortUsage(t, model+"-max", `{"model":"gpt-6.3-astra-max","input":"hi"}`, "", optOut)
+	wire, usage := captureResponsesEffortUsage(t, model+"-max", `{"model":"gpt-6.3-astra-max","input":"hi"}`, "", nil, optOut)
 	require.Equal(t, model, gjson.GetBytes(wire, "model").String())
 	require.Equal(t, "max", gjson.GetBytes(wire, "reasoning.effort").String())
 	require.NotNil(t, usage.ReasoningEffort)
 	require.Equal(t, "max", *usage.ReasoningEffort)
 }
 
-func captureResponsesEffortUsage(t *testing.T, model, body, ceiling string, mappings ...service.ReasoningEffortMapping) ([]byte, *service.UsageLog) {
+func TestOpenAIResponsesUsageReportsPersistentModesAndAliases(t *testing.T) {
+	// Exercise upstream Persistent semantics independently of the local Astra cap.
+	marker := filepath.Join(t.TempDir(), "astra.disabled")
+	t.Setenv("SUB2API_ASTRA_EFFORT_DISABLE_FILE", marker)
+	require.NoError(t, os.WriteFile(marker, nil, 0600))
+	for _, tc := range []struct {
+		name           string
+		upstreamModel  string
+		body           string
+		ceiling        string
+		modelMapping   map[string]any
+		wantRequested  string
+		wantForwarded  string
+		wantAdminArrow string
+	}{
+		{
+			name:          "codex cli top-level disabled unbounded",
+			upstreamModel: "gpt-6.3-astra",
+			body:          `{"model":"gpt-6.3-astra","input":"hello","reasoning":{"effort":"disabled"}}`,
+			wantRequested: "persistent",
+			wantForwarded: "persistent",
+		},
+		{
+			name:           "codex cli top-level disabled downgraded",
+			upstreamModel:  "gpt-6.3-astra",
+			body:           `{"model":"gpt-6.3-astra","input":"hello","reasoning":{"effort":"disabled"}}`,
+			ceiling:        "high",
+			wantRequested:  "persistent",
+			wantForwarded:  "high",
+			wantAdminArrow: "high",
+		},
+		{
+			name:          "public responses experimental.persistent unbounded",
+			upstreamModel: "gpt-6.3-astra",
+			body:          `{"model":"gpt-6.3-astra","input":"hello","tools":[{"type":"clock"}],"reasoning":{"summary":"auto","experimental":{"persistent":{"deadline":"24h"}}}}`,
+			wantRequested: "persistent",
+			wantForwarded: "persistent",
+		},
+		{
+			name:           "public responses experimental.persistent downgraded",
+			upstreamModel:  "gpt-6.3-astra",
+			body:           `{"model":"gpt-6.3-astra","input":"hello","tools":[{"type":"clock"}],"reasoning":{"summary":"auto","experimental":{"persistent":{"deadline":"24h"}}}}`,
+			ceiling:        "max",
+			wantRequested:  "persistent",
+			wantForwarded:  "max",
+			wantAdminArrow: "max",
+		},
+		{
+			name:           "aliased model mapped to gpt-6.3-astra downgraded",
+			upstreamModel:  "gpt-6.3-astra",
+			body:           `{"model":"public","input":"hello","reasoning":{"effort":"disabled"}}`,
+			ceiling:        "high",
+			modelMapping:   map[string]any{"public": "gpt-6.3-astra"},
+			wantRequested:  "persistent",
+			wantForwarded:  "high",
+			wantAdminArrow: "high",
+		},
+		{
+			name:           "aliased experimental.persistent mapped to gpt-6.3-astra downgraded",
+			upstreamModel:  "gpt-6.3-astra",
+			body:           `{"model":"public","input":"hello","tools":[{"type":"clock"}],"reasoning":{"experimental":{"persistent":{"deadline":"24h"}}}}`,
+			ceiling:        "high",
+			modelMapping:   map[string]any{"public": "gpt-6.3-astra"},
+			wantRequested:  "persistent",
+			wantForwarded:  "high",
+			wantAdminArrow: "high",
+		},
+		{
+			name:           "aliased experimental.persistent with low effort mapped to gpt-6.3-astra downgraded",
+			upstreamModel:  "gpt-6.3-astra",
+			body:           `{"model":"public","input":"hello","tools":[{"type":"clock"}],"reasoning":{"effort":"low","experimental":{"persistent":{"deadline":"24h"}}}}`,
+			ceiling:        "high",
+			modelMapping:   map[string]any{"public": "gpt-6.3-astra"},
+			wantRequested:  "persistent",
+			wantForwarded:  "high",
+			wantAdminArrow: "high",
+		},
+		{
+			name:          "aliased experimental.persistent with low effort mapped to non-gpt63 keeps low",
+			upstreamModel: "gpt-6.2-astra",
+			body:          `{"model":"public","input":"hello","reasoning":{"effort":"low","experimental":{"persistent":{"deadline":"24h"}}}}`,
+			ceiling:       "high",
+			modelMapping:  map[string]any{"public": "gpt-6.2-astra"},
+			wantRequested: "low",
+			wantForwarded: "low",
+		},
+		{
+			name:          "aliased model mapped to non-gpt63 ignores disabled",
+			upstreamModel: "gpt-6.2-astra",
+			body:          `{"model":"public","input":"hello","reasoning":{"effort":"disabled"}}`,
+			ceiling:       "high",
+			modelMapping:  map[string]any{"public": "gpt-6.2-astra"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, usage := captureResponsesEffortUsage(t, tc.upstreamModel, tc.body, tc.ceiling, tc.modelMapping)
+			user := dto.UsageLogFromService(usage)
+			admin := dto.UsageLogFromServiceAdmin(usage)
+			if tc.wantRequested == "" {
+				require.Nil(t, usage.RequestedReasoningEffort)
+				require.Nil(t, usage.ReasoningEffort)
+				require.Nil(t, user.ReasoningEffort)
+				require.Nil(t, admin.ReasoningEffort)
+				require.Nil(t, admin.UpstreamReasoningEffort)
+				return
+			}
+			require.NotNil(t, usage.RequestedReasoningEffort)
+			require.Equal(t, tc.wantRequested, *usage.RequestedReasoningEffort)
+			require.NotNil(t, usage.ReasoningEffort)
+			require.Equal(t, tc.wantForwarded, *usage.ReasoningEffort)
+			require.NotNil(t, user.ReasoningEffort)
+			require.Equal(t, tc.wantRequested, *user.ReasoningEffort)
+			require.NotNil(t, admin.ReasoningEffort)
+			require.Equal(t, tc.wantRequested, *admin.ReasoningEffort)
+			if tc.wantAdminArrow == "" {
+				require.Nil(t, admin.UpstreamReasoningEffort)
+			} else {
+				require.NotNil(t, admin.UpstreamReasoningEffort)
+				require.Equal(t, tc.wantAdminArrow, *admin.UpstreamReasoningEffort)
+			}
+		})
+	}
+}
+
+func TestAstraPersistentUsageWithLocalCap(t *testing.T) {
+	t.Setenv("SUB2API_ASTRA_EFFORT_DISABLE_FILE", filepath.Join(t.TempDir(), "absent"))
+	for _, tc := range []struct{ raw, reasoning string }{
+		{"disabled", `{"effort":"disabled"}`},
+		{"persistent", `{"experimental":{"persistent":{"deadline":"24h"}}}`},
+	} {
+		body := fmt.Sprintf(`{"model":"gpt-6.3-astra","input":"hello","reasoning":%s}`, tc.reasoning)
+		wire, usage := captureResponsesEffortUsage(t, "gpt-6.3-astra", body, "high", nil)
+		require.Equal(t, "medium", gjson.GetBytes(wire, "reasoning.effort").String())
+		require.False(t, gjson.GetBytes(wire, "reasoning.experimental.persistent").Exists())
+		require.Equal(t, &tc.raw, usage.RequestedReasoningEffort)
+		require.Equal(t, "medium", *usage.ReasoningEffort)
+	}
+}
+
+func captureResponsesEffortUsage(t *testing.T, model, body, ceiling string, modelMapping map[string]any, mappings ...service.ReasoningEffortMapping) ([]byte, *service.UsageLog) {
 	t.Helper()
 	upstream := newAstraProCapturedUpstream(&http.Response{
 		StatusCode: http.StatusOK,
 		Header:     http.Header{"Content-Type": []string{"application/json"}},
 		Body:       io.NopCloser(strings.NewReader(fmt.Sprintf(`{"id":"resp_effort","model":%q,"status":"completed","output":[],"usage":{"input_tokens":10,"output_tokens":1}}`, model))),
 	})
+	creds := map[string]any{"api_key": "test-key"}
+	if len(modelMapping) > 0 {
+		creds["model_mapping"] = modelMapping
+	}
 	account := service.Account{
 		ID: 1, Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey,
-		Status: service.StatusActive, Schedulable: true, Credentials: map[string]any{"api_key": "test-key"},
+		Status: service.StatusActive, Schedulable: true, Credentials: creds,
 	}
 	usageRepo := &openAIWSUsageHandlerUsageLogRepoStub{created: make(chan *service.UsageLog, 1)}
 	cfg := &config.Config{RunMode: config.RunModeSimple}
@@ -122,14 +267,17 @@ func captureResponsesEffortUsage(t *testing.T, model, body, ceiling string, mapp
 		service.NewAPIKeyService(nil, nil, nil, nil, nil, nil, cfg), nil, nil, nil, nil, cfg)
 	c, rec := newAstraProFailoverContext(t, body)
 	key := c.MustGet(string(middleware.ContextKeyAPIKey)).(*service.APIKey)
+	key.Group.Status = service.StatusActive
+	key.Group.Hydrated = true
 	key.Group.MaxReasoningEffort = ceiling
 	if len(mappings) != 0 {
 		// Same group pointer the API key middleware binds to the request.
 		key.Group.ReasoningEffortMappings = mappings
 		key.Group.Hydrated, key.Group.Status, key.Group.SubscriptionType = true, service.StatusActive, service.SubscriptionTypeStandard
 		require.True(t, service.IsGroupContextValid(key.Group))
-		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), ctxkey.Group, key.Group))
+
 	}
+	c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), ctxkey.Group, key.Group))
 	h.Responses(c)
 
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())

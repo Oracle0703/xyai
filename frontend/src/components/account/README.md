@@ -148,3 +148,5 @@ cmd.exe /c pnpm --dir frontend run typecheck
 ```
 
 修改 credentials 时还应运行后端账号与网关聚焦测试，确认 UI payload 和服务端读取契约一致。
+
+AccountUsageCell 的 usageRefreshKey 变化走父级批量刷新，OpenAI 账号不额外传 force，避免重复触发强制探测。

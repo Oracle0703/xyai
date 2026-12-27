@@ -1,5 +1,10 @@
 # 前端知识基线
 
+## 上游同步 0.2.33
+
+- SettingsView 管理找回密码的前端网址白名单，GroupsView 支持 Gemini 搜索单价。RiskControlView 按 mode 区分上游仅留证和计次动作，保留本地 Prompt Risk 观察与阻断。
+- ReAuthAccountModal 的 Google 重授权保留账号配置。批量用量刷新避免循环强制探测，后台大批量导出和支付结果页分别核验 UsageView 与 PaymentResultView。
+
 ## 上游同步 0.2.32
 
 - 管理端 `UsageView.vue` 把 `total_is_lower_bound` 传给 Pagination。预读分页时总数只是下界，后续精确响应缺字段时清除下界标记。

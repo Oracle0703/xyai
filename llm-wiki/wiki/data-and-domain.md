@@ -1,5 +1,10 @@
 # 数据与领域基线
 
+## 上游同步 0.2.33
+
+- Gemini 分组配置正数千次搜索价时，Gemini 3+ 原生文本按返回的 webSearchQueries 叠加收费。gemini_native_grounding.go 在同一响应内跨候选和流帧去空、去重。价格目录支持 alias_of 链，离线价覆盖 helium、4-neon、3.5-flash-lite，见 gemini_offline_pricing_test.go。
+- 254_allow_8k_image_usage.sql 放宽 usage_logs 图片尺寸约束，保留视频豁免。与本地 254_token_analysis_classification_indexes_notx.sql 并存，migrations_runner.go 以完整文件名为主键，不能只按数字前缀判重。
+
 ## 上游同步 0.2.32
 
 `backend/internal/service/billing_service.go` 的兜底价按美元/百万 token 计算。Kimi K2.7 Code 输入/输出从家族价 0.56/2.24 改为 0.95/4.00，K3 缓存写入 5 分钟 3、1 小时 6，K2.6 缓存读取 0.16，GLM-4.6V-Flash 免费（不含 FlashX）。`kimi-for-coding-highspeed` 与 `kimi-k2.7-code-highspeed` 均为 1.90/8.00，`minimax-m4-highspeed` 首次有兜底价 1.60/6.20，GLM-4.5V/4.6V/4.6V-FlashX 下调，新旧价见[合并审核](../../docs/upstream-sync/2026-12-22-v0.2.32/review.md)。Claude Opus 5.6 Fast 倍率为 2。核账时先确认实际命中的价卡。

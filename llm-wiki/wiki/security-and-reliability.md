@@ -1,5 +1,11 @@
 # 安全与可靠性基线
 
+## 上游同步 0.2.33
+
+- 非生图 OpenAI 安全拒绝（包括模型 refusal）默认计入自动封号，和 cyber_policy、claude_safeguard 一样可通过“上游安全拒绝不计入封号次数”排除。image_safety 仅留证，本地 prompt_risk_* 不并入这组计数。核对 content_moderation_repo.go 和 RiskControlView.vue。
+- 找回密码的 Origin 经 setting_public.go 按协议、主机、规范化端口精确匹配系统设置或 server.frontend_url_allowlist。使用命中的配置网址，未命中回退默认前端地址，不能拼接原始 Origin。
+- 受限管理密钥新增 claude.resets.read，只读查询指定账号重置次数，见 docs/admin-api-keys.md。
+
 ## 上游同步 0.2.32
 
 `backend/internal/handler/no_account_error.go` 仅对 Composite 组无可用账号的 503 应用关键词 `composite_no_available_accounts` 规则。跨平台池按候选平台匹配，按规则优先级选择；未命中保留原响应。要改状态码或文案需关闭对应透传。原始 404 模型不可用及 429 限流不走该分支。

@@ -449,7 +449,7 @@ func (a *astraCompactEffort) forRetry(account *Account, body []byte, current, fa
 	}
 	// Converting mode=pro can materialize a new max. Recheck the ceiling,
 	// without applying the original mappings a second time.
-	out, _, err = applyReasoningEffortPolicy(out, fallback, a.policy.maxEffort, nil, a.policy.overLimit, false)
+	out, _, err = applyReasoningEffortPolicy(out, fallback, a.policy.maxEffort, nil, a.policy.overLimit, nil, false)
 	return out, err
 }
 

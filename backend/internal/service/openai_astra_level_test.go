@@ -174,3 +174,27 @@ func TestAstraLevelWSChangesBetweenTurns(t *testing.T) {
 		hooks.ReasoningEffortMappings = []ReasoningEffortMapping{{From: "max", To: "xhigh", MatchType: "exact", Model: model}}
 	}, nil, astraLevelSettings("high"))
 }
+
+// Ingress applies the entry group's rule. If selection falls back to another
+// group, that group's level and ceiling govern Astra from then on.
+func TestAstraPolicyFollowsFallbackGroup(t *testing.T) {
+	rule := func(to string) []ReasoningEffortMapping {
+		return []ReasoningEffortMapping{{From: "max", To: to, MatchType: "exact", Model: astraEffortModel}}
+	}
+	group := func(id int64, ceiling, overLimit, level string) *Group {
+		return &Group{ID: id, Platform: PlatformComposite, Status: StatusActive, Hydrated: true, SubscriptionType: SubscriptionTypeStandard,
+			MaxReasoningEffort: ceiling, MaxReasoningEffortOverLimit: overLimit, ReasoningEffortMappings: rule(level)}
+	}
+	entry, fallback := group(1, "high", ReasoningEffortOverLimitDowngrade, "max"), group(2, "low", ReasoningEffortOverLimitDeny, "xhigh")
+	require.True(t, IsGroupContextValid(entry))
+	ctx := context.WithValue(t.Context(), ctxkey.Group, entry)
+	ctx = WithOpenAIReasoningEffortPolicyForModel(ctx, entry.MaxReasoningEffort, entry.ReasoningEffortMappings, entry.MaxReasoningEffortOverLimit, astraEffortModel)
+	ctx = WithAppliedOpenAIReasoningEffortPolicy(ctx)
+
+	for _, serving := range []*Group{entry, fallback} {
+		policy := astraHTTPPolicy(context.WithValue(ctx, ctxkey.Group, serving))
+		require.Equal(t, serving.MaxReasoningEffort, policy.maxEffort)
+		require.Equal(t, serving.MaxReasoningEffortOverLimit, policy.overLimit)
+		require.Equal(t, serving.ReasoningEffortMappings, policy.mappings)
+	}
+}

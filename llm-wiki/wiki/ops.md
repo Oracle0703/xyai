@@ -1,5 +1,11 @@
 # 运维, 配置与验证基线
 
+## 上游同步 0.2.33
+
+- gateway.alpha_search.max_concurrent_per_user 默认 3，设 0 关闭。独立 /alpha/search 等待 gateway.alpha_search.wait_timeout_seconds 默认 15 秒，超限返回 429。
+- gateway.openai_first_output_timeout_max_switches 默认 1，允许 1 至 3。gateway.openai_request_filtered_hosts 默认空，控制渠道 400 过滤后的跨主机重试。核对 backend/internal/config/config.go。
+- Antigravity 流式请求体默认 gzip，os_type 和 arch 取运行环境。升级前核对出口代理对压缩请求的支持和账号环境变化。
+
 ## 上游同步 0.2.32
 
 `security.url_allowlist.upstream_hosts` 默认新增 `api.minimax.cn`，用于 MiniMax 国内站新版 M Plan 额度查询。启用白名单并自行覆盖列表的环境需核对该域名。默认 `security.url_allowlist.enabled=false` 未变，见 `backend/internal/config/config.go`、`deploy/config.example.yaml`。

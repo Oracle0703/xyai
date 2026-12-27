@@ -450,7 +450,6 @@ const handleExchangeCode = async () => {
     const credentials = geminiOAuth.buildCredentials(tokenInfo)
 
     try {
-      // 与其他平台一致走专用落库接口：合并保留 model_mapping 等配置，并在服务端清错误、失效 token 缓存。
       const updatedAccount = await adminAPI.accounts.applyOAuthCredentials(props.account.id, {
         type: 'oauth',
         credentials
@@ -479,10 +478,15 @@ const handleExchangeCode = async () => {
     })
     if (!tokenInfo) return
 
-    const credentials = antigravityOAuth.buildCredentials(tokenInfo)
+    // Stored keys missing from the payload are kept; blank these so another Google account's values don't stay.
+    const credentials = {
+      ...antigravityOAuth.buildCredentials(tokenInfo),
+      project_id: tokenInfo.project_id ?? '',
+      email: tokenInfo.email ?? '',
+      plan_type: tokenInfo.plan_type ?? ''
+    }
 
     try {
-      // 与其他平台一致走专用落库接口：合并保留 model_mapping 等配置，并在服务端清错误、失效 token 缓存。
       const updatedAccount = await adminAPI.accounts.applyOAuthCredentials(props.account.id, {
         type: 'oauth',
         credentials

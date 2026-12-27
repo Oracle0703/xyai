@@ -1,5 +1,11 @@
 # 后端知识基线
 
+## 上游同步 0.2.33
+
+- Chat 转 Anthropic 用 reasoning_details 往返携带签名 thinking 和 redacted_thinking，签名失效可剥离后重试。首字前的 SSE 心跳不算有效输出，排查切号时区分首字、连接开始和错误帧。
+- composite_platform.go 先保存原始请求档位和本地 Astra 偏好。openai_reasoning_effort_policy.go 按客户端模型匹配映射，待定 Persistent 按实际目标识别。注意 GPT-6.3 的 disabled 与公开接口 reasoning.experimental.persistent，核对用量时分开看请求和实际转发。Astra 本地限档、热关闭与 WS 续轮仍需单独验收。
+- `WithAppliedOpenAIReasoningEffortPolicy` 记录入口已执行映射的分组。选号回落到其他分组后，`openAIHTTPReasoningPolicy` 为 Astra 改读新分组的规则。新增读取入口策略的代码时，也要考虑分组可能已切换。
+
 ## 上游同步 0.2.32
 
 - Claude Opus / Sonnet 5.6 支持 1M 上下文、adaptive thinking 和 `output_config.effort`。Bedrock 默认映射到 global 推理配置，见 `backend/internal/domain/constants.go` 与 `backend/internal/pkg/claude/`。
@@ -388,7 +394,7 @@ OAuth token refresh 使用按账号 ID 递增的游标分页, 每页默认 `cand
 - `gateway_websearch_emulation.go` 的 `resolveAccountProxyURL` 名称相近但缺失时返回空地址, 不能用于上述场景。Claude、Gemini、Antigravity 和 Grok 的刷新、额度等入口仍会忽略代理查询错误, 尚未接入。
 - 账号没有绑定代理（`proxy_id` 为空）时按设计直连, 系统没有“必须绑定代理”的开关; 新增 API Key 账号时的模型预览（`models/sync-upstream-preview`）不带代理。
 - 选号的数据库复核（`recheckSelectedOpenAIAccountFromDBBeforeProfit`）和 `previous_response_id` 续链选号会跳过代理缺失的账号; 续链绑定保留, 代理恢复后可继续使用。
-- 默认调度器最后仍从调度缓存取完整账号, 但 `hydrateSelectedOpenAIAccount` 以数据库复核得到的代理覆盖缓存中的代理, 缓存过期不会让 OpenAI 请求走旧出口。缓存未命中或缺代理而重新读库时, 以这次较新的读取为准, 不再覆盖。各平台共用的 `hydrateSelectedAccount` 遇到缓存账号缺少绑定代理时回源一次, 仍缺失则返回 `ErrAccountProxyUnavailable`, 不交给转发层。
+- 默认调度器最后仍从调度缓存取完整账号, 但 `hydrateSelectedOpenAIAccount` 以数据库复核得到的代理覆盖缓存中的代理, 缓存过期不会让 OpenAI 请求走旧出口。缓存未命中或缺代理而重新读库时, 以这次较新的读取为准, 不再覆盖。各平台共用的 `hydrateSelectedAccount` 遇到缓存账号缺少绑定代理时回源一次, 仍缺失则返回 `ErrAccountProxyUnavailable`, 不交给转发层。选号后若再用缓存里的账号替换转发账号（如 `openai_request_filtered_hosts` 的换主机重试）, 要经 `WithVerifiedAccountProxy` 保留选号时核对过的代理。
 - 调度缓存的完整账号内嵌代理地址, 其他平台直接用它转发。`proxy_repo.go` 修改代理的协议、主机、端口、凭据或状态时, 在同一事务里向 `scheduler_outbox` 写入全部绑定账号, 不只是有探测快照的账号。
 - `openai_ws_pool.go` 的连接匹配条件包含建连时的代理地址。更换代理或原地改地址后, 旧连接不再接新请求, 空闲旧连接等淘汰或到期后关闭。
 - 已建立的客户端 WebSocket 会话（`ctx_pool` 和 HTTP Bridge）仍沿用建连时的账号与代理, 更换代理只影响新会话。
@@ -436,7 +442,7 @@ OAuth token refresh 使用按账号 ID 递增的游标分页, 每页默认 `cand
 - 权限码见 `admin_permission.go` catalog（含 `admin.subscriptions`、`admin.usage`、`admin.token_analysis`、`admin.organization_usage`、`admin.department_subscriptions`、`admin.department_members`、`admin.accounts_operator`）; `GET /api/v1/admin/permissions/catalog` 仅完整管理员可访问, 前端用户配置弹窗以该接口为目录来源。
 - 受限账号运维：`handler/admin/account_operator_handler.go` 提供 `GET /admin/accounts/form-options`（分组/代理精简字段，无代理用户名密码）和挂在整个 admin 路由组上的 `ActivityTracker()`；它只对 `sub_admin` 的已归类写路由生效，新增类捕获响应体提取账号 ID（账号 DTO 或 `account_id+action`），`:id` 类做前后快照比对。`service/account_operator_activity.go` 直接用 `EmailService.SendEmail`（不走通知模板事件），收件人为代码常量，测试连接仅在状态/错误/调度/凭据等显著字段变化时发信，重新授权始终发信。Wire 通过 `ProvideAdminHandlers` 注入 `AccountOperator`。
 - `internal/server/routes/admin_permission_routes_test.go` 校验所有权限白名单路由都真实注册；改路由路径或上游改名时会失败。
-- 子管理员副作用收口用 context 标记 `WithSubAdminAccountRestrictions` / `HasSubAdminAccountRestrictions`（定义在 `service/account_operator_activity.go`，由 `middleware/admin_auth.go` 设置）。当前守卫点：`account_codex_import.go` 命中已有账号、`account_usage_service.go` 的 `tryClearRecoverableAccountError`、`grok_quota_service.go` 的 `ProbeUsage`/限流恢复。合并上游改这些文件时保留守卫。
+- 子管理员副作用收口用 context 标记 `WithSubAdminAccountRestrictions` / `HasSubAdminAccountRestrictions`（定义在 `service/account_operator_activity.go`，由 `middleware/admin_auth.go` 设置）。当前守卫点：`account_codex_import.go` 命中已有账号、`account_usage_service.go` 的 `tryClearRecoverableAccountError` 和 `getUsageForAccount` 中的 Claude 账号限流恢复、`grok_quota_service.go` 的 `ProbeUsage`/限流恢复。合并上游改这些文件时保留守卫。
 - `admin.subscriptions` 允许查看、单人/批量分配（`POST /admin/subscriptions/assign`、`bulk-assign`）、单项配额重置和筛选日限重置；分配继续调用现有 SubscriptionService，并以登录操作者记录 `assigned_by`。重新分配已过期订阅沿用服务的续期语义；独立延期、撤销、恢复、删除及 `bulk-action` 接口仍拒绝子管理员。
 - 分配选项在 `handler/admin/subscription_assignment_options.go`：`GET /admin/subscriptions/search-users?q=` 按邮箱升序返回最多 30 个未删除用户的 `{id,email}`，空查询返回空数组；`GET /admin/subscriptions/assignable-groups` 从启用分组中过滤订阅类型，仅返回 `id,name,description,platform,rate_multiplier,subscription_type,status`。列表分组筛选仍走 `/admin/subscriptions/search-groups`；不得为弹窗放行完整 `/admin/users` 或 `/admin/groups/all`。
 - 使用记录权限允许 usage、Dashboard 聚合/排行与 Ops 错误只读接口; 账号和分组筛选使用 `/admin/usage/search-accounts`、`search-groups` 的 `{id,name}` 响应。Token 分析权限只允许相关 GET 和选中用户趋势查询。
@@ -567,7 +573,7 @@ OpenAI/Codex 兼容桥:
 - OpenAI WebSocket 传输层会把 Windows `WSAECONNRESET` / `WSAECONNABORTED` 等连接重置识别为可分类的网络错误; 不要把这类平台错误文本当作业务响应或未知失败。
 - `/v1/responses/compact`、根级 `/responses/compact` 和 `/backend-api/codex/responses/compact` 会保留 compact 子路径; `gateway.openai_compact_model` 默认 `gpt-5.5`, 可在 compact endpoint 落后普通 Responses 时降级。账号级 compact model mapping 只影响 compact 请求, 不改普通 `/v1/responses`。body-signal 客户端请求 `stream=true` 时响应必须重新合成为 SSE; upstream SSE -> unary JSON 会保留 raw `output_item.done`, 等待期间可向下游发送不污染 failover/终态判定的 keepalive。
 - Grok 账号与 OpenAI 兼容 API Key 的 Chat / Responses 文本请求按最终上游模型处理自动思考强度。只有两种请求会被改写为 `high`：显式 effort 为 `auto`，或没有任何 effort 字段且 WeKnora generic 的 `chat_template_kwargs.enable_thinking` 为 JSON `true`。其余请求逐字节不变，包括显式档位、关闭开关、顶层 `enable_thinking` 和 `reasoning.enabled`。模型须同时满足：标准版 `grok-4.N`（整数 N ≥ 7 且 ≠ 20，含 `-latest`）并已列入出站能力表 `grokSupportsReasoningEffort`，当前只有 4.7；新版本进入能力表后自动生效，本功能不改该表。转换时 Chat 写 `reasoning_effort`，Responses 写 `reasoning.effort`，只删除其余 effort 拼写和 `chat_template_kwargs.enable_thinking`。
-- 仅绑定 `WithGrokAutoEffortPolicy` 后，推导出的 `high` 才会按客户端模型名匹配映射、上限和拒绝规则。普通 OpenAI Chat 绑定该策略。HTTP Responses 的 `applyOpenAIReasoningEffortPolicyForRequestWithFields` 和 Composite 池的 `applyCompositePoolReasoningEffortPolicyForSelectedAccount` 没有这一步，不能假定派生档位一定受限。用量分别记录请求意图 `auto` 和最终出站强度。原生 Grok 分组没有该策略。实现位于 `backend/internal/service/openai_gateway_grok_effort.go`，回归用例见同目录 `openai_gateway_grok_effort_test.go`。
+- 仅绑定 `WithGrokAutoEffortPolicy` 后，推导出的 `high` 才会按客户端模型名匹配映射、上限和拒绝规则。普通 HTTP Responses 和 Chat 都绑定该策略，Composite 别名下与明确的 `high` 一样按客户端公开模型名匹配。Composite 池的 `applyCompositePoolReasoningEffortPolicyForSelectedAccount` 没有这一步，不能假定派生档位一定受限。用量分别记录请求意图 `auto` 和最终出站强度。原生 Grok 分组没有该策略。实现位于 `backend/internal/service/openai_gateway_grok_effort.go`，回归用例见同目录 `openai_gateway_grok_effort_test.go`。
 - Grok 没有原生 `/responses/compact`; Grok 分组把 compact 请求转换为一次普通非流式 Responses 摘要 turn, 要求返回 `reasoning.encrypted_content`, 再映射成 OpenAI `compaction` item。后续 turn 会把该 item 还原为 Grok reasoning 与带 `<conversation_summary>` 的上下文；compact 路径不派生 prompt cache identity。
 - OpenAI 上游传输层错误(连接/代理等持久网络故障)由 `backend/internal/service/openai_upstream_transport_error.go` 的 `handleOpenAIUpstreamTransportError` 统一处理: 在 Responses fallback 与 raw/passthrough 路径触发 failover 换账号, 持久故障会临时摘除该账号(temp unscheduled), 不污染上游 SLA。native Responses、raw/compatible pipeline、passthrough 和 Grok producer 都要把上游 response headers 留在内部 failover error, 但账号耗尽时只允许向客户端恢复安全的 `Retry-After`: 数字必须为 1-604800 秒, HTTP 日期必须晚于当前且不超过 7 天; CR/LF、超长或超界值一律丢弃, 其他上游 header 不恢复。
 - OpenAI Responses SSE 经代理发生非 context-cancel/deadline 的中途断流时, `openai_proxy_stream_circuit.go` 按 proxy ID 在进程内计数；默认 60 秒内 2 次触发隔离 10 分钟, 成功流会清除该代理观察。被隔离代理在账号调度时跳过；状态有界为 4096 项、重启清空, 只隔离代理而不持久修改账号。

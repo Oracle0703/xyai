@@ -1,5 +1,9 @@
 # Sub2API llm-wiki 基线
 
+## 上游同步 0.2.33
+
+非生图安全拒绝计次与密码找回见 [安全](security-and-reliability.md)，独立搜索并发与 Antigravity 传输变化见 [运维](ops.md)，签名思考与 Persistent 见 [后端](backend.md)，Gemini 查询计费及 8K 迁移见 [计费](data-and-domain.md)，后台变化见 [前端](frontend.md)。[合并审核](../../docs/upstream-sync/2026-12-27-v0.2.33/review.md)
+
 ## 上游同步 0.2.32
 
 Claude 5.6、组合分组选号失败响应与 OpenAI 透传见 [backend](backend.md)，兜底价格变化见 [计费](data-and-domain.md)，MiniMax 国内站见 [ops](ops.md)，错误规则范围见 [security](security-and-reliability.md)，用量分页与登录会话见 [frontend](frontend.md)。[合并审核](../../docs/upstream-sync/2026-12-22-v0.2.32/review.md)
