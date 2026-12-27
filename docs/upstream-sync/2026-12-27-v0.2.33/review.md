@@ -1,6 +1,6 @@
 # v0.2.33 合并审核
 
-从本地 main（与抓取时的 github/main 一致）`0c20ef5a3edf3d92e2db665f2db0abd9995f04a8` 新建 `feature/hy/10254_merge_sub2api_233`。合入 [Wei-Shaw/sub2api main](https://github.com/Wei-Shaw/sub2api/commit/efc24fdc0bc22376cb0c5652960c4637269155b9) 的 `efc24fdc0bc22376cb0c5652960c4637269155b9`。v0.2.33 的附注标签解引用到同一提交。保留 MERGE_HEAD 待审核。
+从本地 main（与抓取时的 github/main 一致）`0c20ef5a3edf3d92e2db665f2db0abd9995f04a8` 新建 `feature/hy/10254_merge_sub2api_233`。合入 [Wei-Shaw/sub2api main](https://github.com/Wei-Shaw/sub2api/commit/efc24fdc0bc22376cb0c5652960c4637269155b9) 的 `efc24fdc0bc22376cb0c5652960c4637269155b9`。v0.2.33 的附注标签解引用到同一提交。合并提交为 `850f3e1fdb4f90492bad110d9dbc3523ce878f05`，已包含下文的复核修正。
 
 ## 发布前关注
 

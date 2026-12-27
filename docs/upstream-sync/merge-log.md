@@ -2506,3 +2506,5 @@ git log --oneline d515c3045ce8..eb2b8632ded6
 - Go 三套、隔离库补测、前端 4067 项、生成、构建、隔离启动与增量 lint 通过。无 Docker，隔离仓储仍跳过 7 项，Windows 全量 lint 有 7 项既有 unused。详见[审核记录](2026-12-27-v0.2.33/review.md)。
 
 - 2026-12-27 复核修正（未提交）：子管理员查看 Claude 用量不再撤销账号限流。分组回落到 Composite 后，Responses 和 Chat 的 Astra 改用新分组的档位与上限。Grok 自动档在 Composite 别名下按公开模型名匹配映射。过滤后换主机重试保留选号时核对过的代理。均补回归用例，Go unit、vet 与增量 lint 通过。Composite 映射改按公开模型名匹配，上线前需检查现有配置。见[审核记录](2026-12-27-v0.2.33/review.md)。
+
+- 2026-12-27 已提交合并 `850f3e1fdb4f90492bad110d9dbc3523ce878f05`，父提交依次为本地 main `0c20ef5a3` 与上游 `efc24fdc0`。已包含上述复核修正。提交前重跑 handler 与 service 的 65 个顶层专项用例，含 5 个新增回归用例，均通过。未合回 main。
