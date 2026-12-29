@@ -66,19 +66,21 @@ func withAstraHTTPSwitch(ctx context.Context, model string) context.Context {
 type astraDefaultEffortKey struct{}
 
 // Entry point of every public HTTP forwarder. It pins the instance-wide level
-// for this attempt. An unrestricted group takes the same path as the
-// switched-off rule, scoped to this attempt only: the caller's context keeps the
-// pinned switch, so a later group decides for itself.
+// for this attempt. An unrestricted group, by its own level or by the global one
+// being off, takes the same path as the switched-off rule, scoped to this attempt
+// only: the caller's context keeps the pinned switch, so a later group decides
+// for itself.
 func (s *OpenAIGatewayService) beginAstraHTTPAttempt(ctx context.Context, body []byte) context.Context {
 	model := astraHTTPClientModel(ctx, body)
 	if !isAstraEffortModel(model) {
 		return ctx
 	}
 	ctx = withAstraHTTPSwitch(ctx, model)
-	if astraUnrestricted(openAIHTTPReasoningPolicy(ctx, true).mappings) && !astraSuffixOnly(model, body) {
+	global := s.astraDefaultEffort(ctx)
+	if astraUnrestricted(openAIHTTPReasoningPolicy(ctx, true).mappings, global) && !astraSuffixOnly(model, body) {
 		return context.WithValue(ctx, astraHTTPSwitchKey{}, false)
 	}
-	return context.WithValue(ctx, astraDefaultEffortKey{}, s.astraDefaultEffort(ctx))
+	return context.WithValue(ctx, astraDefaultEffortKey{}, global)
 }
 
 func (s *OpenAIGatewayService) astraDefaultEffort(ctx context.Context) string {
@@ -115,8 +117,13 @@ func astraGroupLevel(mappings []ReasoningEffortMapping) string {
 	return level
 }
 
-func astraUnrestricted(mappings []ReasoningEffortMapping) bool {
-	return astraGroupLevel(mappings) == "max"
+// A group's own level decides first, so a pinned group stays limited while the
+// global level is off.
+func astraUnrestricted(mappings []ReasoningEffortMapping, global string) bool {
+	if level := astraGroupLevel(mappings); level != "" {
+		return level == "max"
+	}
+	return global == OpenAIAstraReasoningEffortOff
 }
 
 // The upstream never reads a level from the model name, while usage and billing
@@ -132,7 +139,12 @@ func astraSuffixOnly(model string, body []byte) bool {
 	return ok
 }
 
-// The group's own level is independent of the instance-wide one.
+// The group's own level is independent of the instance-wide one. With the global
+// level off, only a suffix choice gets here, and nothing may lower it.
 func (p openAIReasoningEffortPolicy) astraLevel() string {
-	return firstNonEmpty(astraGroupLevel(p.mappings), p.astraDefault, DefaultOpenAIAstraReasoningEffort)
+	level := firstNonEmpty(astraGroupLevel(p.mappings), p.astraDefault, DefaultOpenAIAstraReasoningEffort)
+	if level == OpenAIAstraReasoningEffortOff {
+		return "max"
+	}
+	return level
 }

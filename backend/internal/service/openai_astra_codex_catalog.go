@@ -101,7 +101,7 @@ func astraCatalogLevel(group *Group, slug, global string) string {
 		mappings: group.ReasoningEffortMappings, astraDefault: global,
 	}
 	max := NormalizeMaxReasoningEffort(policy.maxEffort)
-	if max == "minimal" || astraUnrestricted(policy.mappings) {
+	if max == "minimal" || astraUnrestricted(policy.mappings, global) {
 		return ""
 	}
 	level := policy.astraLevel()

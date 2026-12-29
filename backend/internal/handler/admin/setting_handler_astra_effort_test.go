@@ -27,6 +27,8 @@ func TestAstraLevelSettingHandler(t *testing.T) {
 		{body: `{"openai_astra_reasoning_effort":"high"}`, want: "high", status: http.StatusOK},
 		{body: `{"site_name":"x"}`, want: "high", status: http.StatusOK},
 		{body: `{"openai_astra_reasoning_effort":"minimal"}`, want: "high", status: http.StatusBadRequest},
+		{body: `{"openai_astra_reasoning_effort":"off"}`, want: "off", status: http.StatusOK},
+		{body: `{"site_name":"y"}`, want: "off", status: http.StatusOK},
 		{body: `{"openai_astra_reasoning_effort":""}`, want: "medium", status: http.StatusOK},
 	} {
 		rec := httptest.NewRecorder()

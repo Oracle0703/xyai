@@ -148,6 +148,12 @@ func TestAstraCatalogDefaultFollowsLevelOnEveryPath(t *testing.T) {
 			// Unrestricted groups keep the catalog's own default.
 			got := serve(t, astraLevelSettings("high"), astraTestGroup(astraCatalogGroupID, "", astraOptOutRule), "")
 			require.Equal(t, "low", pickAstraDefaults(got.body, other)[astraEffortModel])
+			// So does every group without its own level while the global one is off.
+			off := serve(t, astraLevelSettings("off"), astraTestGroup(astraCatalogGroupID, ""), medium.etag)
+			require.False(t, off.hit)
+			require.Equal(t, map[string]string{astraEffortModel: "low", other: "low"}, pickAstraDefaults(off.body, other))
+			got = serve(t, astraLevelSettings("off"), astraTestGroup(astraCatalogGroupID, "", rule), "")
+			require.Equal(t, "xhigh", pickAstraDefaults(got.body, other)[astraEffortModel])
 		})
 	}
 	// A catalog that already carries the level keeps the upstream bytes and ETag.

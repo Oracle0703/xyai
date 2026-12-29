@@ -104,14 +104,14 @@ func TestAstraWSSwitchBetweenTurns(t *testing.T) {
 func TestAstraWSRetryKeepsTurnDecision(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "astra.disabled")
 	t.Setenv(astraDisableFileEnv, marker)
-	c := &gin.Context{}
-	require.True(t, beginAstraWSTurn(c, nil, astraEffortModel, nil, true))
+	c, svc := &gin.Context{}, &OpenAIGatewayService{}
+	require.Equal(t, "medium", svc.beginAstraWSTurn(t.Context(), c, nil, astraEffortModel, nil, true))
 	require.NoError(t, os.WriteFile(marker, nil, 0600))
-	require.True(t, beginAstraWSTurn(c, nil, astraEffortModel, nil, true))
-	require.False(t, beginAstraWSTurn(c, nil, astraEffortModel, nil, false))
+	require.Equal(t, "medium", svc.beginAstraWSTurn(t.Context(), c, nil, astraEffortModel, nil, true))
+	require.Empty(t, svc.beginAstraWSTurn(t.Context(), c, nil, astraEffortModel, nil, false))
 	require.NoError(t, os.Remove(marker))
-	require.False(t, beginAstraWSTurn(c, nil, astraEffortModel, nil, true))
-	require.True(t, beginAstraWSTurn(c, nil, astraEffortModel, nil, false))
+	require.Empty(t, svc.beginAstraWSTurn(t.Context(), c, nil, astraEffortModel, nil, true))
+	require.Equal(t, "medium", svc.beginAstraWSTurn(t.Context(), c, nil, astraEffortModel, nil, false))
 }
 
 func runAstraWSSession(t *testing.T, turns []astraWSTurn, configure func(*testing.T, *OpenAIWSIngressHooks), replayEfforts map[int]string, settings ...*SettingService) {

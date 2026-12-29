@@ -160,7 +160,7 @@ func TestAstraLevelWSChangesBetweenTurns(t *testing.T) {
 		t.Setenv(astraDisableFileEnv, filepath.Join(t.TempDir(), "absent"))
 		settings.storeOpenAIAstraReasoningEffort("medium")
 		hooks.MapRequestModel = func(turn int, name string) (string, error) {
-			if turn == 2 {
+			if turn == 1 { // lands after turn 1 began, so turn 2 is the first to use it
 				settings.storeOpenAIAstraReasoningEffort("high")
 			}
 			return name, nil

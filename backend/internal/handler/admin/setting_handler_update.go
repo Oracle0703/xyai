@@ -1476,7 +1476,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 	if req.OpenAIAstraReasoningEffort != nil {
 		normalized, ok := service.NormalizeOpenAIAstraReasoningEffort(strings.TrimSpace(*req.OpenAIAstraReasoningEffort))
 		if !ok {
-			response.Error(c, http.StatusBadRequest, "openai_astra_reasoning_effort must be one of low, medium, high, xhigh, max")
+			response.Error(c, http.StatusBadRequest, "openai_astra_reasoning_effort must be one of off, low, medium, high, xhigh, max")
 			return
 		}
 		req.OpenAIAstraReasoningEffort = &normalized

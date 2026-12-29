@@ -780,7 +780,7 @@ describe("admin SettingsView payment visible method controls", () => {
     const select = wrapper.get<HTMLSelectElement>('[data-testid="openai-astra-reasoning-effort"]');
     expect(select.element.value).toBe("high");
     expect(select.findAll("option").map((option) => option.element.value)).toEqual([
-      "low", "medium", "high", "xhigh", "max",
+      "off", "low", "medium", "high", "xhigh", "max",
     ]);
     await select.setValue("xhigh");
     await wrapper.find("form").trigger("submit.prevent");
@@ -788,6 +788,13 @@ describe("admin SettingsView payment visible method controls", () => {
 
     expect(updateSettings).toHaveBeenCalledWith(
       expect.objectContaining({ openai_astra_reasoning_effort: "xhigh" }),
+    );
+
+    await select.setValue("off");
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenLastCalledWith(
+      expect.objectContaining({ openai_astra_reasoning_effort: "off" }),
     );
     wrapper.unmount();
   });
