@@ -4,12 +4,17 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"time"
 )
 
 // DefaultOpenAIAstraReasoningEffort is the level used until an administrator
 // changes SettingKeyOpenAIAstraReasoningEffort.
 const DefaultOpenAIAstraReasoningEffort = "medium"
+
+// OpenAIAstraReasoningEffortOff lifts the local rule for every group without its
+// own level. It is not a level: "max" still fills in requests without a choice.
+const OpenAIAstraReasoningEffortOff = "off"
 
 const (
 	openAIAstraEffortCacheTTL  = 60 * time.Second
@@ -28,6 +33,9 @@ func NormalizeOpenAIAstraReasoningEffort(raw string) (string, bool) {
 	if raw == "" {
 		return DefaultOpenAIAstraReasoningEffort, true
 	}
+	if strings.EqualFold(strings.TrimSpace(raw), OpenAIAstraReasoningEffortOff) {
+		return OpenAIAstraReasoningEffortOff, true
+	}
 	value := NormalizeMaxReasoningEffort(raw)
 	return value, value != "" && value != "minimal"
 }
@@ -39,7 +47,8 @@ func openAIAstraReasoningEffortOrDefault(raw string) string {
 	return DefaultOpenAIAstraReasoningEffort
 }
 
-// GetOpenAIAstraReasoningEffort returns the instance-wide Astra level. Saving
+// GetOpenAIAstraReasoningEffort returns the instance-wide Astra level, or
+// OpenAIAstraReasoningEffortOff. It is never empty. Saving
 // applies at once on this instance and within the cache TTL on others.
 func (s *SettingService) GetOpenAIAstraReasoningEffort(ctx context.Context) string {
 	if s == nil || s.settingRepo == nil {

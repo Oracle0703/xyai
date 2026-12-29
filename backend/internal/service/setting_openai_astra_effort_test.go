@@ -40,7 +40,7 @@ func (r *failingAstraSettingRepo) GetValue(ctx context.Context, key string) (str
 
 func TestAstraLevelSetting(t *testing.T) {
 	require.Equal(t, "medium", (*SettingService)(nil).GetOpenAIAstraReasoningEffort(t.Context()))
-	for raw, want := range map[string]string{"": "medium", "low": "low", " HIGH ": "high", "x-high": "xhigh", "max": "max", "minimal": "medium", "none": "medium", "bogus": "medium"} {
+	for raw, want := range map[string]string{"": "medium", "low": "low", " HIGH ": "high", "x-high": "xhigh", "max": "max", "off": "off", " OFF ": "off", "minimal": "medium", "none": "medium", "bogus": "medium"} {
 		require.Equal(t, want, astraLevelSettings(raw).GetOpenAIAstraReasoningEffort(t.Context()), raw)
 	}
 	for _, raw := range []string{"minimal", "none", "deny", "bogus"} {

@@ -5986,7 +5986,7 @@
                     :key="effort"
                     :value="effort"
                   >
-                    {{ effort }}
+                    {{ effort === "off" ? t("admin.settings.gatewayForwarding.openaiAstraReasoningEffortOff") : effort }}
                   </option>
                 </select>
                 <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
@@ -9331,8 +9331,8 @@ type SettingsTab =
   | "email"
   | "backup";
 const activeTab = ref<SettingsTab>("general");
-// GPT-6.3 Astra 没有低于 low 的档位
-const openAIAstraReasoningEfforts = ["low", "medium", "high", "xhigh", "max"];
+// GPT-6.3 Astra 没有低于 low 的档位。off 表示不限制，不是档位
+const openAIAstraReasoningEfforts = ["off", "low", "medium", "high", "xhigh", "max"];
 
 const settingsTabs = [
   { key: "general" as SettingsTab, icon: "home" as const },

@@ -46,17 +46,21 @@ func TestAstraGroupLevelRule(t *testing.T) {
 		{"below lowest", []ReasoningEffortMapping{rule("max", "minimal", "exact", astraEffortModel)}, ""},
 	} {
 		require.Equal(t, tc.want, astraGroupLevel(append([]ReasoningEffortMapping{{From: "low", To: "low"}}, tc.rules...)), tc.name)
-		require.Equal(t, tc.want == "max", astraUnrestricted(tc.rules), tc.name)
+		require.Equal(t, tc.want == "max", astraUnrestricted(tc.rules, ""), tc.name)
+		require.Equal(t, tc.want == "max", astraUnrestricted(tc.rules, "max"), tc.name)
+		// Off opens every group that has no level of its own.
+		require.Equal(t, tc.want == "max" || tc.want == "", astraUnrestricted(tc.rules, OpenAIAstraReasoningEffortOff), tc.name)
 	}
 	// The admin API must be able to store the rule unchanged.
 	for _, platform := range []string{PlatformOpenAI, PlatformComposite, PlatformAnthropic} {
 		saved, err := NormalizeReasoningEffortMappings(platform, []ReasoningEffortMapping{astraOptOutRule})
 		require.NoError(t, err)
-		require.True(t, astraUnrestricted(saved))
+		require.True(t, astraUnrestricted(saved, ""))
 	}
 }
 
-// An unrestricted group must be indistinguishable from the switched-off rule,
+// An unrestricted group, and every ordinary group while the global level is off,
+// must be indistinguishable from the switched-off rule,
 // while a sibling group on the same instance stays limited. The one exception is
 // a level chosen only by model suffix: it is sent as an explicit effort, because
 // usage and billing already count it.
@@ -70,6 +74,7 @@ func TestAstraUnrestrictedGroupHTTP(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "off")
 	t.Setenv(astraDisableFileEnv, marker)
 	type outcome struct{ model, effort, wire, usage, requested, err string }
+	settings := astraLevelSettings("medium")
 	send := func(t *testing.T, group *Group, in string, viaChat, passthrough bool, model, fields string) outcome {
 		t.Helper()
 		account := rawChatCompletionsTestAccount()
@@ -84,7 +89,7 @@ func TestAstraUnrestrictedGroupHTTP(t *testing.T) {
 		default:
 			upstream.resp = grokAuditHTTPResponse("text/event-stream", grokAuditResponsesSSE("", astraEffortModel))
 		}
-		svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
+		svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream, settingService: settings}
 		c := adaptiveProtocolTestContext(in, body)
 		ctx := context.WithValue(t.Context(), ctxkey.Group, group)
 		var result *OpenAIForwardResult
@@ -158,6 +163,10 @@ func TestAstraUnrestrictedGroupHTTP(t *testing.T) {
 				require.NoError(t, os.Remove(marker))
 				require.Equal(t, off, got)
 			}
+			// The global off changes nothing else, and applies at runtime.
+			settings.storeOpenAIAstraReasoningEffort(OpenAIAstraReasoningEffortOff)
+			require.Equal(t, got, send(t, limited, tc.in, tc.viaChat, tc.passthrough, tc.model, tc.fields))
+			settings.storeOpenAIAstraReasoningEffort("medium")
 			got = send(t, limited, tc.in, tc.viaChat, tc.passthrough, tc.model, tc.fields)
 			require.Empty(t, got.err)
 			require.Equal(t, tc.limited, got.effort)
@@ -172,6 +181,16 @@ func TestAstraUnrestrictedGroupHTTP(t *testing.T) {
 	require.Equal(t, "high", capped.effort)
 	require.Equal(t, "high", capped.usage)
 	require.Equal(t, "max", capped.requested)
+	// So do the ceiling and a group's own level while the global level is off.
+	settings.storeOpenAIAstraReasoningEffort(OpenAIAstraReasoningEffortOff)
+	capped = send(t, astraTestGroup(3, "high"), messages, false, false, astraEffortModel, prompt+`,"max_tokens":64,"output_config":{"effort":"max"}`)
+	require.Equal(t, "high", capped.effort)
+	capped = send(t, astraTestGroup(3, "high"), responses, false, false, astraEffortModel+"-max", `"input":"hi"`)
+	require.Equal(t, "high", capped.effort)
+	pinned := astraTestGroup(4, "", ReasoningEffortMapping{From: "max", To: "medium", MatchType: "exact", Model: astraEffortModel})
+	for _, fields := range []string{`"input":"hi"`, `"input":"hi","reasoning":{"effort":"xhigh"}`} {
+		require.Equal(t, "medium", send(t, pinned, responses, false, false, astraEffortModel, fields).effort)
+	}
 	// Neither suffix names a level that Astra can run.
 	for _, suffix := range []string{"-none", "-minimal"} {
 		require.False(t, astraSuffixOnly(astraEffortModel+suffix, []byte(`{"input":"hi"}`)), suffix)
@@ -194,9 +213,9 @@ func TestAstraUnrestrictedDoesNotFollowGroupSwitch(t *testing.T) {
 	}
 	c := &gin.Context{}
 	hooks := &OpenAIWSIngressHooks{ReasoningEffortMappings: []ReasoningEffortMapping{astraOptOutRule}}
-	require.False(t, beginAstraWSTurn(c, hooks, astraEffortModel, nil, true))
-	require.True(t, beginAstraWSTurn(c, &OpenAIWSIngressHooks{}, astraEffortModel, nil, true))
-	require.False(t, beginAstraWSTurn(c, hooks, astraEffortModel, nil, true))
+	require.Empty(t, svc.beginAstraWSTurn(t.Context(), c, hooks, astraEffortModel, nil, true))
+	require.Equal(t, "medium", svc.beginAstraWSTurn(t.Context(), c, &OpenAIWSIngressHooks{}, astraEffortModel, nil, true))
+	require.Empty(t, svc.beginAstraWSTurn(t.Context(), c, hooks, astraEffortModel, nil, true))
 }
 
 func TestAstraUnrestrictedGroupWS(t *testing.T) {
@@ -205,17 +224,48 @@ func TestAstraUnrestrictedGroupWS(t *testing.T) {
 		t.Setenv(astraDisableFileEnv, filepath.Join(t.TempDir(), "absent"))
 		hooks.ReasoningEffortMappings = []ReasoningEffortMapping{astraOptOutRule}
 	}
-	runAstraWSSession(t, []astraWSTurn{
+	enabled := func(t *testing.T, _ *OpenAIWSIngressHooks) {
+		t.Setenv(astraDisableFileEnv, filepath.Join(t.TempDir(), "absent"))
+	}
+	off := astraLevelSettings(OpenAIAstraReasoningEffortOff)
+	explicit := []astraWSTurn{
 		{`{"type":"response.create","model":"gpt-6.3-astra","reasoning":{"effort":"max"},"input":"first"}`, model, "max", "max"},
 		{`{"type":"response.create","reasoning":{"effort":"xhigh"},"input":"inherited"}`, model, "xhigh", "xhigh"},
 		{`{"type":"response.create","reasoning":{"effort":"low"},"input":"low"}`, model, "low", "low"},
 		{`{"type":"response.create","model":"gpt-6.3-astra","input":"no choice"}`, model, "", ""},
 		{`{"type":"response.create","model":"gpt-6.2-astra","reasoning":{"effort":"max"},"input":"other model"}`, "gpt-6.2-astra", "max", "max"},
-	}, open, nil)
+	}
+	runAstraWSSession(t, explicit, open, nil)
+	runAstraWSSession(t, explicit, enabled, nil, off)
 	// A level chosen only by suffix is sent as an explicit effort.
-	runAstraWSSession(t, []astraWSTurn{
+	suffixes := []astraWSTurn{
 		{`{"type":"response.create","model":"gpt-6.3-astra-max","input":"suffix"}`, model, "max", "max"},
 		{`{"type":"response.create","input":"inherited suffix"}`, model, "max", "max"},
 		{`{"type":"response.create","model":"gpt-6.3-astra-xhigh","input":"other suffix"}`, model, "xhigh", "xhigh"},
-	}, open, nil)
+	}
+	runAstraWSSession(t, suffixes, open, nil)
+	runAstraWSSession(t, suffixes, enabled, nil, off)
+	// While off, a group's ordinary mappings and ceiling apply again.
+	runAstraWSSession(t, []astraWSTurn{
+		{`{"type":"response.create","model":"gpt-6.3-astra","reasoning":{"effort":"max"},"input":"mapped"}`, model, "max", "high"},
+		{`{"type":"response.create","model":"gpt-6.3-astra","input":"no choice"}`, model, "", ""},
+	}, func(t *testing.T, hooks *OpenAIWSIngressHooks) {
+		enabled(t, hooks)
+		hooks.ReasoningEffortMappings = []ReasoningEffortMapping{{From: "max", To: "high"}}
+	}, nil, off)
+	// An open connection follows the switch from its next turn, both ways. The
+	// save lands after the turn has begun and must not affect that turn.
+	settings := astraLevelSettings("medium")
+	runAstraWSSession(t, []astraWSTurn{
+		{`{"type":"response.create","model":"gpt-6.3-astra","input":"limited"}`, model, "", "medium"},
+		{`{"type":"response.create","model":"gpt-6.3-astra","input":"off"}`, model, "", ""},
+		{`{"type":"response.create","model":"gpt-6.3-astra","reasoning":{"effort":"max"},"input":"limited again"}`, model, "max", "medium"},
+	}, func(t *testing.T, hooks *OpenAIWSIngressHooks) {
+		enabled(t, hooks)
+		settings.storeOpenAIAstraReasoningEffort("medium")
+		hooks.MapRequestModel = func(turn int, name string) (string, error) {
+			settings.storeOpenAIAstraReasoningEffort(map[int]string{1: OpenAIAstraReasoningEffortOff, 2: "medium", 3: "medium"}[turn])
+			return name, nil
+		}
+	}, nil, settings)
 }
